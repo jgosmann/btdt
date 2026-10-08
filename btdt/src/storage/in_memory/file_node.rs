@@ -1,15 +1,27 @@
+use chrono::{DateTime, Utc};
 use std::io;
 use std::io::{Read, Write};
 use std::sync::{Arc, RwLock};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FileNode {
-    content: RwLock<Vec<u8>>,
+    state: RwLock<FileState>,
+}
+
+#[derive(Debug)]
+struct FileState {
+    content: Vec<u8>,
+    modified: DateTime<Utc>,
 }
 
 impl FileNode {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            state: RwLock::new(FileState {
+                content: Vec::new(),
+                modified: Utc::now(),
+            }),
+        }
     }
 
     pub fn reader(self: &Arc<FileNode>) -> FileReader {
@@ -21,7 +33,11 @@ impl FileNode {
     }
 
     pub fn size(&self) -> usize {
-        self.content.read().unwrap().len()
+        self.state.read().unwrap().content.len()
+    }
+
+    pub fn modified(&self) -> DateTime<Utc> {
+        self.state.read().unwrap().modified
     }
 }
 
@@ -38,11 +54,13 @@ impl FileWriter {
 
 impl Write for FileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.file_node.content.write().unwrap().write(buf)
+        let mut state = self.file_node.state.write().unwrap();
+        state.modified = Utc::now();
+        state.content.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file_node.content.write().unwrap().flush()
+        self.file_node.state.write().unwrap().content.flush()
     }
 }
 
@@ -63,7 +81,7 @@ impl FileReader {
 
 impl Read for FileReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let content = self.file_node.content.read().unwrap();
+        let content = &self.file_node.state.read().unwrap().content;
         if buf.is_empty() {
             return Ok(0);
         }
