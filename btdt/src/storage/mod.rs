@@ -36,6 +36,8 @@ pub trait Storage {
     type Writer: Write + Close;
 
     /// Deletes the file at the given path.
+    ///
+    /// Deleting a path that does not exist succeeds.
     fn delete(&self, path: &str) -> IoPathResult<()>;
 
     /// Checks if a file exists at the given path.

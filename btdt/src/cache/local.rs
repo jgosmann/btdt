@@ -21,6 +21,8 @@ use std::pin::Pin;
 /// are kept because their meta files might still be in the process of being written.
 const UNREFERENCED_BLOB_GRACE_PERIOD: TimeDelta = TimeDelta::hours(1);
 
+type StoredMeta = Pin<Box<Meta<[u8; META_MAX_SIZE]>>>;
+
 /// A local cache that stores data in a storage backend.
 ///
 /// Note that the storage backend itself could store data remotely, despite the cache being
@@ -111,35 +113,23 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
     fn get<'a>(&self, keys: &[&'a str]) -> IoPathResult<Option<CacheHit<'a, Self::Reader>>> {
         for key in keys {
             let meta_path = Self::meta_path(key);
-            let meta = self.read_meta(&meta_path);
-            match meta {
-                Ok(mut meta) => {
-                    meta.set_latest_access(self.clock.now());
-                    let mut writer = self.storage.put(&meta_path)?;
-                    writer
-                        .write_all(meta.deref().as_ref())
-                        .with_path(&meta_path)?;
-                    writer.close().with_path(&meta_path)?;
+            let Some(mut meta) = self.read_meta(&meta_path)? else {
+                continue;
+            };
+            meta.set_latest_access(self.clock.now());
+            let mut writer = self.storage.put(&meta_path)?;
+            writer
+                .write_all(meta.deref().as_ref())
+                .with_path(&meta_path)?;
+            writer.close().with_path(&meta_path)?;
 
-                    let blob_path = Self::blob_path(meta.blob_id());
-                    match self.storage.get(&blob_path) {
-                        Ok(file_handle) => {
-                            return Ok(Some(CacheHit {
-                                key,
-                                reader: file_handle.reader,
-                                size_hint: Some(file_handle.size_hint),
-                            }));
-                        }
-                        Err(err) => match err.io_error().kind() {
-                            ErrorKind::NotFound => continue,
-                            _ => return Err(err),
-                        },
-                    }
-                }
-                Err(err) => match err.io_error().kind() {
-                    ErrorKind::NotFound => continue,
-                    _ => return Err(err),
-                },
+            let blob_path = Self::blob_path(meta.blob_id());
+            if let Some(file_handle) = ignore_not_found(self.storage.get(&blob_path))? {
+                return Ok(Some(CacheHit {
+                    key,
+                    reader: file_handle.reader,
+                    size_hint: Some(file_handle.size_hint),
+                }));
             }
         }
         Ok(None)
@@ -191,7 +181,9 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
 
         for key_file in Self::iter_subdir_files(&self.storage, "/meta")? {
             let key_file = key_file?;
-            let meta = self.read_meta(&key_file.path)?;
+            let Some(meta) = self.read_meta(&key_file.path)? else {
+                continue;
+            };
             let latest_access = meta.latest_access().map_err(|err| {
                 IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("{err:?}")))
             })?;
@@ -243,11 +235,16 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         Ok(())
     }
 
-    fn read_meta(&self, path: &str) -> IoPathResult<Pin<Box<Meta<[u8; META_MAX_SIZE]>>>> {
-        let mut reader = self.storage.get(path)?.reader;
+    fn read_meta(&self, path: &str) -> IoPathResult<Option<StoredMeta>> {
+        let Some(mut file_handle) = ignore_not_found(self.storage.get(path))? else {
+            return Ok(None);
+        };
         let mut meta_data = [0u8; META_MAX_SIZE];
-        reader.read_exact(meta_data.as_mut()).no_path()?;
-        Meta::from_bytes(meta_data).map_err(|err| {
+        file_handle
+            .reader
+            .read_exact(meta_data.as_mut())
+            .no_path()?;
+        Meta::from_bytes(meta_data).map(Some).map_err(|err| {
             IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("{err:?}")))
         })
     }
@@ -298,6 +295,13 @@ struct SubdirFile {
     modified: Option<DateTime<Utc>>,
 }
 
+fn ignore_not_found<T>(result: IoPathResult<T>) -> IoPathResult<Option<T>> {
+    match result {
+        Err(err) if err.io_error().kind() == ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
 /// A writer for a cache entry.
 pub struct CacheWriter<S: Storage, M: AsRef<[u8]>> {
     blob_writer: S::Writer,
@@ -340,6 +344,7 @@ impl<S: Storage, M: AsRef<[u8]>> Close for CacheWriter<S, M> {
 mod tests {
     use super::*;
     use crate::storage::in_memory::InMemoryStorage;
+    use crate::storage::{FileHandle, StorageEntry};
     use crate::util::clock::test_fakes::ControlledClock;
     use chrono::TimeDelta;
 
@@ -520,6 +525,63 @@ mod tests {
 
         let storage = cache.into_storage();
         assert_blob_count(&storage, 2);
+    }
+
+    #[test]
+    fn test_clean_tolerates_meta_files_deleted_concurrently() {
+        let mut clock = ControlledClock::new(Utc::now());
+        let storage = ConcurrentlyDeletingStorage::new();
+        let mut cache = LocalCache::with_clock(storage, clock.clone());
+
+        cache_entry_with_content(&mut cache, &["key"], "content").unwrap();
+        clock.advance_by(TimeDelta::days(2));
+
+        cache.clean(Some(TimeDelta::days(1)), None).unwrap();
+
+        let storage = cache.into_storage();
+        assert_blob_count(&storage, 0);
+    }
+
+    /// Simulates another process deleting a file right before `get` reads it.
+    struct ConcurrentlyDeletingStorage {
+        storage: InMemoryStorage,
+    }
+
+    impl ConcurrentlyDeletingStorage {
+        fn new() -> Self {
+            Self {
+                storage: InMemoryStorage::new(),
+            }
+        }
+    }
+
+    impl Storage for ConcurrentlyDeletingStorage {
+        type Reader = <InMemoryStorage as Storage>::Reader;
+        type Writer = <InMemoryStorage as Storage>::Writer;
+
+        fn delete(&self, path: &str) -> IoPathResult<()> {
+            self.storage.delete(path)
+        }
+
+        fn exists_file(&self, path: &str) -> IoPathResult<bool> {
+            self.storage.exists_file(path)
+        }
+
+        fn get(&self, path: &str) -> IoPathResult<FileHandle<Self::Reader>> {
+            self.storage.delete(path)?;
+            self.storage.get(path)
+        }
+
+        fn list(
+            &self,
+            path: &str,
+        ) -> IoPathResult<impl Iterator<Item = IoPathResult<StorageEntry<'_>>>> {
+            self.storage.list(path)
+        }
+
+        fn put(&self, path: &str) -> IoPathResult<Self::Writer> {
+            self.storage.put(path)
+        }
     }
 
     #[test]

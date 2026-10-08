@@ -26,10 +26,10 @@ macro_rules! test_storage {
             }
 
             #[test]
-            fn test_list_returns_error_for_non_existent_file_or_dir() {
+            fn test_delete_succeeds_for_non_existent_path() {
                 let storage = $constructor;
-                let result = storage.delete("/non-existent");
-                assert_eq!(result.err().unwrap().io_error().kind(), ErrorKind::NotFound);
+                storage.delete("/non-existent").unwrap();
+                storage.delete("/non-existent-dir/file.txt").unwrap();
             }
 
             #[test]
