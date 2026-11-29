@@ -11,7 +11,7 @@ use crate::util::encoding::ICASE_NOPAD_ALPHANUMERIC_ENCODING;
 use chrono::{DateTime, TimeDelta, Utc};
 use rkyv::util::AlignedVec;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io;
 use std::io::{ErrorKind, Read, Write};
 use std::ops::Deref;
@@ -207,17 +207,6 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
             }
         }
 
-        let unreferenced_cutoff = self.clock.now() - UNREFERENCED_BLOB_GRACE_PERIOD;
-        for (blob_id, blob_file) in &blob_files {
-            if !blobs.contains_key(blob_id)
-                && blob_file
-                    .modified
-                    .is_some_and(|modified| modified < unreferenced_cutoff)
-            {
-                self.storage.delete(&blob_file.path)?;
-            }
-        }
-
         let mut blob_size_sum: u64 = blobs.values().map(|blob| blob.size).sum();
         let mut heap: BinaryHeap<Blob> = blobs.into_values().collect();
 
@@ -232,17 +221,23 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
             {
                 break;
             }
-            let Blob {
-                keys,
-                blob_id,
-                size,
-                ..
-            } = heap.pop().unwrap();
+            let Blob { keys, size, .. } = heap.pop().unwrap();
             for key in keys {
                 self.storage.delete(&Self::meta_path(&key))?;
             }
-            self.storage.delete(&Self::blob_path(&blob_id))?;
             blob_size_sum -= size;
+        }
+
+        let referenced: HashSet<BlobId> = heap.into_iter().map(|blob| blob.blob_id).collect();
+        let unreferenced_cutoff = self.clock.now() - UNREFERENCED_BLOB_GRACE_PERIOD;
+        for (blob_id, blob_file) in &blob_files {
+            if !referenced.contains(blob_id)
+                && blob_file
+                    .modified
+                    .is_some_and(|modified| modified < unreferenced_cutoff)
+            {
+                self.storage.delete(&Self::blob_path(blob_id))?;
+            }
         }
 
         Ok(())
@@ -428,7 +423,7 @@ mod tests {
 
     #[test]
     fn test_clean_removes_unused_entries() {
-        let mut clock = ControlledClock::default();
+        let mut clock = ControlledClock::new(Utc::now());
         let storage = InMemoryStorage::new();
         let mut cache = LocalCache::with_clock(storage, clock.clone());
 
@@ -464,7 +459,7 @@ mod tests {
 
     #[test]
     fn test_clean_removes_longest_unused_entries_until_space_limit_is_met() {
-        let mut clock = ControlledClock::default();
+        let mut clock = ControlledClock::new(Utc::now());
         let storage = InMemoryStorage::new();
         let mut cache = LocalCache::with_clock(storage, clock.clone());
 
