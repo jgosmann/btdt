@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.6](https://github.com/jgosmann/btdt/compare/btdt-server-v0.4.5...btdt-server-v0.4.6) - 2026-11-29
+
+### Other
+
+- Prepare v0.4.5 hotfix release
+- Fix packaging of TLS test certificate
+- Upgrade dependencies
+- Merge pull request #37 from jgosmann/release-plz-2026-03-19T18-09-15Z
+
+## [0.4.6](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.5...btdt-cli-v0.4.6) - 2026-11-29
+
+### Other
+
+- Prepare v0.4.5 hotfix release
+- Fix clippy lint
+- Upgrade dependencies
+- Merge pull request #37 from jgosmann/release-plz-2026-03-19T18-09-15Z
+
 ## [0.4.5](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.4...btdt-cli-v0.4.5) - 2026-11-29
 
 ### Fixed
