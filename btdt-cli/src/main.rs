@@ -205,7 +205,7 @@ impl CacheRef {
                     }
                     Ok(path)
                 })
-                .with_context(|| format!("Could not access cache: {}", &self.cache))?;
+                .with_context(|| format!("Could not access cache: {}", self.cache))?;
             let storage = FilesystemStorage::new(path);
             Ok(CacheDispatcher::Filesystem(LocalCache::new(storage)))
         }
