@@ -13,9 +13,9 @@ use tempfile::{NamedTempFile, TempDir, tempdir};
 
 /// TLS leaf certificate and key for testing purposes.
 #[allow(unused)]
-pub static CERTIFICATE_PKCS12: &[u8] = include_bytes!("../../tls/leaf.p12");
+pub static CERTIFICATE_PKCS12: &[u8] = include_bytes!("./tls/leaf.p12");
 /// TLS CA certificate for testing purposes.
-pub static CERTIFICATE_PEM: &[u8] = include_bytes!("../../tls/ca.pem");
+pub static CERTIFICATE_PEM: &[u8] = include_bytes!("./tls/ca.pem");
 
 /// A test server instance for btdt-server.
 pub struct BtdtTestServer {
