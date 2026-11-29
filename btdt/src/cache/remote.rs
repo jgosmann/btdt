@@ -1,7 +1,7 @@
 //! Provides a remote cache implementation using HTTP.
 
 use crate::cache::remote::RemoteCacheError::MissingCacheId;
-use crate::cache::{Cache, CacheHit};
+use crate::cache::{Cache, CacheHit, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::util::close::Close;
 pub use crate::util::http;
@@ -140,6 +140,7 @@ impl Cache for RemoteCache {
 
         let mut size_hint = None;
         let mut hit_key = None;
+        let mut content_encoding = None;
         while let Some(header) = response
             .read_next_header()
             .map_err(HttpClientError::into)
@@ -151,10 +152,19 @@ impl Cache for RemoteCache {
             if hit_key.is_none() && header.key().eq_ignore_ascii_case("btdt-cache-key") {
                 hit_key = keys.iter().find(|&&key| key == header.value());
             }
-            if size_hint.is_some() && hit_key.is_some() {
+            if content_encoding.is_none() && header.key().eq_ignore_ascii_case("content-encoding") {
+                content_encoding = Some(header.value().to_ascii_lowercase());
+            }
+            if size_hint.is_some() && hit_key.is_some() && content_encoding.is_some() {
                 break;
             }
         }
+
+        if let Some(content_encoding) = content_encoding {
+            return Err(IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("invalid content encoding: {}", content_encoding))));
+        }
+        let compression = Compression::Uncompressed;
+
         let reader = response
             .read_body()
             .map_err(HttpClientError::into)
@@ -171,6 +181,7 @@ impl Cache for RemoteCache {
                 .with_path(url.as_str())?,
             size_hint,
             reader,
+            compression,
         }))
     }
 
@@ -319,9 +330,11 @@ mod tests {
             key,
             size_hint,
             mut reader,
+            compression,
         } = cache.get(&["non-existent", "existent"])?.unwrap();
         assert_eq!(key, "existent");
         assert_eq!(size_hint, Some(8));
+        assert_eq!(compression, Compression::Uncompressed);
 
         let mut buf = String::new();
         reader.read_to_string(&mut buf)?;

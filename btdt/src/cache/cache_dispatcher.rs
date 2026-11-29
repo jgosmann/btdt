@@ -31,10 +31,12 @@ impl Cache for CacheDispatcher {
                      key,
                      reader,
                      size_hint,
+                     compression,
                  }| CacheHit {
                     key,
                     reader: Box::new(reader) as Box<dyn Read + Send>,
                     size_hint,
+                    compression,
                 },
             ),
             Self::Filesystem(cache) => cache.get(keys)?.map(
@@ -42,10 +44,12 @@ impl Cache for CacheDispatcher {
                      key,
                      reader,
                      size_hint,
+                     compression,
                  }| CacheHit {
                     key,
                     reader: Box::new(reader) as Box<dyn Read + Send>,
                     size_hint,
+                    compression
                 },
             ),
             CacheDispatcher::Remote(cache) => cache.get(keys)?.map(
@@ -53,10 +57,12 @@ impl Cache for CacheDispatcher {
                      key,
                      reader,
                      size_hint,
+                     compression,
                  }| CacheHit {
                     key,
                     reader: Box::new(reader) as Box<dyn Read + Send>,
                     size_hint,
+                    compression,
                 },
             ),
         })

@@ -51,4 +51,13 @@ pub struct CacheHit<'a, Reader: Read> {
 
     /// (Approximate) size of the cached data in bytes.
     pub size_hint: Option<u64>,
+
+    /// Compression used to store the cached data.
+    pub compression: Compression,
+}
+
+/// How cached data is compressed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Compression {
+    Uncompressed,
 }

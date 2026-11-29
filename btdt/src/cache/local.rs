@@ -2,7 +2,7 @@
 
 use super::blob_id::{BlobId, BlobIdFactory, RngBytes, ThreadRng};
 use super::meta::{META_MAX_SIZE, Meta};
-use super::{Cache, CacheHit};
+use super::{Cache, CacheHit, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::storage::{EntryType, Storage};
 use crate::util::clock::{Clock, SystemClock};
@@ -124,6 +124,7 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
                                 key,
                                 reader: file_handle.reader,
                                 size_hint: Some(file_handle.size_hint),
+                                compression: Compression::Uncompressed,
                             }));
                         }
                         Err(err) => match err.io_error().kind() {
@@ -526,6 +527,7 @@ mod tests {
             key,
             mut reader,
             size_hint,
+            compression,
         } = cache
             .get(keys)
             .expect("IO failure getting cache entry")
@@ -541,6 +543,7 @@ mod tests {
             .expect("failed to read cache entry");
         assert_eq!(buf, content, "cache entry content mismatch");
         assert_eq!(size_hint, Some(content.len() as u64));
+        assert_eq!(compression, Compression::Uncompressed);
     }
 
     fn assert_no_cache_entry<C: Cache>(cache: &C, keys: &[&str]) {
