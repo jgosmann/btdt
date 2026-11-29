@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.5](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.4...btdt-cli-v0.4.5) - 2026-11-29
+
+### Fixed
+
+- Crate was missing the test TLS certificates and made cargo-semver-checks fail.
+
+
 ## [0.4.4](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.3...btdt-cli-v0.4.4) - 2026-03-22
 
 ### Added
