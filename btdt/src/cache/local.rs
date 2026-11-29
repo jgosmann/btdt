@@ -1,7 +1,7 @@
 //! Provides a local cache implementation that stores data in a storage backend.
 
 use super::blob_id::{BlobId, BlobIdFactory, RngBytes, ThreadRng};
-use super::meta::{META_MAX_SIZE, Meta};
+use super::meta::{Meta, META_MAX_SIZE, META_MIN_SIZE};
 use super::{Cache, CacheHit, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::storage::{EntryType, Storage};
@@ -9,12 +9,13 @@ use crate::util::clock::{Clock, SystemClock};
 use crate::util::close::Close;
 use crate::util::encoding::ICASE_NOPAD_ALPHANUMERIC_ENCODING;
 use chrono::{DateTime, TimeDelta, Utc};
-use rkyv::util::AlignedVec;
+use rkyv::util::{Align, AlignedVec};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::io;
 use std::io::{ErrorKind, Read, Write};
-use std::ops::Deref;
+use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 
 /// A local cache that stores data in a storage backend.
@@ -144,7 +145,7 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
 
     fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
         let blob_id = self.blob_id_factory.new_id();
-        let meta = Meta::new(blob_id, self.clock.now());
+        let meta = Meta::new(blob_id, self.clock.now(), Compression::Uncompressed);
         let blob_path = Self::blob_path(&blob_id);
         let blob_writer = self.storage.put(&blob_path)?;
         let meta_writers = keys
@@ -234,10 +235,11 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         Ok(())
     }
 
-    fn read_meta(&self, path: &str) -> IoPathResult<Pin<Box<Meta<[u8; META_MAX_SIZE]>>>> {
+    fn read_meta(&self, path: &str) -> IoPathResult<Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>> {
         let mut reader = self.storage.get(path)?.reader;
-        let mut meta_data = [0u8; META_MAX_SIZE];
-        reader.read_exact(meta_data.as_mut()).no_path()?;
+        let mut meta_data = Align([0u8; META_MAX_SIZE]);
+        // FIXME read length
+        reader.read(meta_data.as_mut()).no_path()?;
         Meta::from_bytes(meta_data).map_err(|err| {
             IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("{err:?}")))
         })
@@ -291,15 +293,17 @@ struct SubdirFile {
 pub struct CacheWriter<S: Storage, M: AsRef<[u8]>> {
     blob_writer: S::Writer,
     meta_writers: Vec<S::Writer>,
-    meta: Pin<Box<Meta<M>>>,
+    meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>,
+    _x: PhantomData<M> // FIXME
 }
 
 impl<S: Storage, M: AsRef<[u8]>> CacheWriter<S, M> {
-    fn new(blob_writer: S::Writer, meta_writers: Vec<S::Writer>, meta: Pin<Box<Meta<M>>>) -> Self {
+    fn new(blob_writer: S::Writer, meta_writers: Vec<S::Writer>, meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>) -> Self {
         CacheWriter {
             blob_writer,
             meta_writers,
             meta,
+            _x: PhantomData,
         }
     }
 }
@@ -392,9 +396,10 @@ mod tests {
         let mut meta_reader = storage
             .get(&LocalCache::<InMemoryStorage>::meta_path("key"))
             .unwrap();
-        let mut buf = Vec::with_capacity(META_MAX_SIZE);
-        meta_reader.reader.read_to_end(&mut buf).unwrap();
-        let meta = Meta::from_bytes(&mut buf).unwrap();
+        let mut buf = Align([0u8; META_MAX_SIZE]);
+        // FIXME read length?
+        meta_reader.reader.read_exact(buf.deref_mut()).unwrap();
+        let meta = Meta::from_bytes(buf).unwrap();
         assert_eq!(meta.deref().latest_access().unwrap(), clock.now());
     }
 

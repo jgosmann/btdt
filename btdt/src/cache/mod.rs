@@ -5,6 +5,7 @@
 use crate::error::IoPathResult;
 use crate::util::close::Close;
 use std::io::{Read, Write};
+use rkyv::{Archive, Deserialize, Serialize};
 
 pub mod blob_id;
 pub mod cache_dispatcher;
@@ -57,7 +58,10 @@ pub struct CacheHit<'a, Reader: Read> {
 }
 
 /// How cached data is compressed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Archive, Copy, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[rkyv(compare(PartialEq), attr(derive(Debug)))]
+#[repr(C)]
 pub enum Compression {
     Uncompressed,
+    Compressed,
 }
