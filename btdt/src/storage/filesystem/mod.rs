@@ -84,10 +84,14 @@ impl Storage for FilesystemStorage {
 
     fn delete(&self, path: &str) -> IoPathResult<()> {
         let full_path = self.canonical_path(path)?;
-        if full_path.is_dir() {
-            fs::remove_dir(&full_path).with_path(&full_path)
+        let result = if full_path.is_dir() {
+            fs::remove_dir(&full_path)
         } else {
-            fs::remove_file(&full_path).with_path(&full_path)
+            fs::remove_file(&full_path)
+        };
+        match result {
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            result => result.with_path(&full_path),
         }
     }
 

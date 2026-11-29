@@ -225,7 +225,7 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
             }
             let Blob { keys, size, .. } = heap.pop().unwrap();
             for key in keys {
-                ignore_not_found(self.storage.delete(&Self::meta_path(&key)))?;
+                self.storage.delete(&Self::meta_path(&key))?;
             }
             blob_size_sum -= size;
         }
@@ -238,7 +238,7 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
                     .modified
                     .is_some_and(|modified| modified < unreferenced_cutoff)
             {
-                ignore_not_found(self.storage.delete(&Self::blob_path(blob_id)))?;
+                self.storage.delete(&Self::blob_path(blob_id))?;
             }
         }
 
@@ -535,39 +535,9 @@ mod tests {
     }
 
     #[test]
-    fn test_clean_tolerates_unreferenced_blobs_deleted_concurrently() {
-        let mut clock = ControlledClock::new(Utc::now());
-        let storage = ConcurrentlyDeletingStorage::new(StorageOperation::Delete);
-        let mut cache = LocalCache::with_clock(storage, clock.clone());
-
-        cache_entry_with_content(&mut cache, &["unused"], "unused content").unwrap();
-        cache_entry_with_content(&mut cache, &["key"], "old content").unwrap();
-        cache_entry_with_content(&mut cache, &["key"], "new content").unwrap();
-        clock.advance_by(TimeDelta::days(2));
-
-        cache.clean(Some(TimeDelta::days(1)), None).unwrap();
-
-        assert_no_cache_entry(&cache, &["unused"]);
-    }
-
-    #[test]
-    fn test_clean_tolerates_evicted_entries_deleted_concurrently() {
-        let mut clock = ControlledClock::default();
-        let storage = ConcurrentlyDeletingStorage::new(StorageOperation::Delete);
-        let mut cache = LocalCache::with_clock(storage, clock.clone());
-
-        cache_entry_with_content(&mut cache, &["old"], "old content").unwrap();
-        clock.advance_by(TimeDelta::days(2));
-
-        cache.clean(Some(TimeDelta::days(1)), None).unwrap();
-
-        assert_no_cache_entry(&cache, &["old"]);
-    }
-
-    #[test]
     fn test_clean_tolerates_meta_files_deleted_concurrently() {
         let mut clock = ControlledClock::new(Utc::now());
-        let storage = ConcurrentlyDeletingStorage::new(StorageOperation::Get);
+        let storage = ConcurrentlyDeletingStorage::new();
         let mut cache = LocalCache::with_clock(storage, clock.clone());
 
         cache_entry_with_content(&mut cache, &["key"], "content").unwrap();
@@ -579,31 +549,16 @@ mod tests {
         assert_blob_count(&storage, 0);
     }
 
-    #[derive(PartialEq)]
-    enum StorageOperation {
-        Delete,
-        Get,
-    }
-
-    /// Simulates another process deleting a file right before `operation` accesses it.
+    /// Simulates another process deleting a file right before `get` reads it.
     struct ConcurrentlyDeletingStorage {
         storage: InMemoryStorage,
-        operation: StorageOperation,
     }
 
     impl ConcurrentlyDeletingStorage {
-        fn new(operation: StorageOperation) -> Self {
+        fn new() -> Self {
             Self {
                 storage: InMemoryStorage::new(),
-                operation,
             }
-        }
-
-        fn delete_before(&self, operation: StorageOperation, path: &str) -> IoPathResult<()> {
-            if self.operation == operation {
-                self.storage.delete(path)?;
-            }
-            Ok(())
         }
     }
 
@@ -612,7 +567,6 @@ mod tests {
         type Writer = <InMemoryStorage as Storage>::Writer;
 
         fn delete(&self, path: &str) -> IoPathResult<()> {
-            self.delete_before(StorageOperation::Delete, path)?;
             self.storage.delete(path)
         }
 
@@ -621,7 +575,7 @@ mod tests {
         }
 
         fn get(&self, path: &str) -> IoPathResult<FileHandle<Self::Reader>> {
-            self.delete_before(StorageOperation::Get, path)?;
+            self.storage.delete(path)?;
             self.storage.get(path)
         }
 
