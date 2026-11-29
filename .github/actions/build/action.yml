@@ -4,7 +4,7 @@ runs:
   using: composite
   steps:
     - name: Set up cargo cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       continue-on-error: false
       with:
         path: |
