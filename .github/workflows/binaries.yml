@@ -60,7 +60,7 @@ jobs:
       - name: Install musl-tools
         run: sudo apt install musl-tools
         if: ${{ !contains(matrix.os, 'macos') }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !contains(matrix.skip-for, steps.version-info.outputs.component) }}
       - uses: taiki-e/upload-rust-binary-action@v1
         if: ${{ !contains(matrix.skip-for, steps.version-info.outputs.component) }}
