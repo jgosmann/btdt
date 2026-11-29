@@ -3,7 +3,7 @@ use crate::util::close::Close;
 use crate::util::encoding::ICASE_NOPAD_ALPHANUMERIC_ENCODING;
 use data_encoding::Encoding;
 use fs2::FileExt;
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -26,7 +26,7 @@ pub struct StagedFile<P: AsRef<Path>> {
 }
 
 impl<P: AsRef<Path>> StagedFile<P> {
-    pub fn new<R: CryptoRng + RngCore>(target_path: P, rng: &mut R) -> IoPathResult<Self> {
+    pub fn new<R: CryptoRng + Rng>(target_path: P, rng: &mut R) -> IoPathResult<Self> {
         let mut bytes = [0; TMP_FILE_SUFFIX_BYTES];
         rng.fill_bytes(&mut bytes);
         Self::new_with_suffix(

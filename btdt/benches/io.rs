@@ -3,17 +3,17 @@ use btdt::pipeline::Pipeline;
 use btdt::storage::filesystem::FilesystemStorage;
 use btdt::test_util::fs::CreateFilled;
 use criterion::{Criterion, SamplingMode, Throughput, criterion_group, criterion_main};
-use rand::{RngCore, SeedableRng};
+use rand::{Rng, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use std::fs::File;
 use std::path::PathBuf;
 use tempfile::tempdir;
 
-struct IoBenchHarness<Rng: RngCore> {
+struct IoBenchHarness<R: Rng> {
     tempdir: tempfile::TempDir,
     pipeline: Pipeline<LocalCache<FilesystemStorage>>,
     input_path: PathBuf,
-    rng: Rng,
+    rng: R,
 }
 
 impl Default for IoBenchHarness<Xoshiro256PlusPlus> {
@@ -35,7 +35,7 @@ impl Default for IoBenchHarness<Xoshiro256PlusPlus> {
     }
 }
 
-impl<Rng: RngCore> IoBenchHarness<Rng> {
+impl<R: Rng> IoBenchHarness<R> {
     fn create_files(&mut self, num_files: usize, file_size: usize) {
         let input_path = self.tempdir.path().join("input");
         for i in 0..num_files {

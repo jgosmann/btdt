@@ -1,7 +1,7 @@
 use btdt::test_util::fs::CreateFilled;
 use btdt_server_lib::asyncio::StreamAdapter;
 use criterion::{Criterion, criterion_group, criterion_main};
-use rand_core::{RngCore, SeedableRng};
+use rand_core::{Rng, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use std::fs::File;
 use std::hint::black_box;
@@ -9,9 +9,9 @@ use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio_stream::StreamExt;
 
-struct BenchHarness<Rng: RngCore> {
+struct BenchHarness<R: Rng> {
     tempdir: TempDir,
-    rng: Rng,
+    rng: R,
     runtime: Runtime,
 }
 

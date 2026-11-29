@@ -1,6 +1,6 @@
 //! Types and utilities for working with blob IDs.
 
-use rand::{CryptoRng, RngCore};
+use rand::{CryptoRng, Rng};
 use std::sync::RwLock;
 
 /// The size of a [BlobId] in bytes.
@@ -18,15 +18,15 @@ pub trait RngBytes {
 /// A thread-safe random number generator.
 ///
 /// This wraps a random number generator in a [RwLock] to allow concurrent access.
-pub struct SharedRng<R: CryptoRng + RngCore>(RwLock<R>);
+pub struct SharedRng<R: CryptoRng + Rng>(RwLock<R>);
 
-impl<R: CryptoRng + RngCore> SharedRng<R> {
+impl<R: CryptoRng + Rng> SharedRng<R> {
     pub fn new(rng: R) -> Self {
         Self(RwLock::new(rng))
     }
 }
 
-impl<R: CryptoRng + RngCore> RngBytes for SharedRng<R> {
+impl<R: CryptoRng + Rng> RngBytes for SharedRng<R> {
     fn fill_bytes(&self, buf: &mut [u8]) {
         self.0.write().unwrap().fill_bytes(buf)
     }

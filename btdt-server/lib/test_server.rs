@@ -118,6 +118,8 @@ impl BtdtTestServer {
             client: Client::builder()
                 .add_root_certificate(Certificate::from_pem(CERTIFICATE_PEM).unwrap())
                 .use_rustls_tls()
+                .tls_certs_only([])
+                .tls_danger_accept_invalid_hostnames(true)
                 .build()
                 .unwrap(),
             base_url: Url::parse(&format!(

@@ -117,7 +117,7 @@ impl HttpClient {
         Ok(Self::new(Arc::new(
             ClientConfig::builder_with_provider(Arc::new(crypto::aws_lc_rs::default_provider()))
                 .with_safe_default_protocol_versions()?
-                .with_platform_verifier()
+                .with_platform_verifier()?
                 .with_no_client_auth(),
         )))
     }

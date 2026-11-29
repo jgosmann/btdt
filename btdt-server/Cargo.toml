@@ -28,7 +28,7 @@ humantime = "2.1.0"
 poem = { version = "3", features = ["native-tls"] }
 poem-openapi = { version = "5", features = ["swagger-ui"] }
 serde = "1.0.219"
-reqwest = { version = "0.12.22", features = ["blocking", "rustls-tls"], optional = true }
+reqwest = { version = "0.13.5", features = ["blocking", "rustls"], optional = true }
 tempfile = { version = "3.15.0", optional = true }
 tokio = { version = "1.47.1", features = ["rt-multi-thread", "signal", "sync"] }
 tokio-util = { version = "0.7.16", features = ["io", "io-util"] }
@@ -39,11 +39,11 @@ zeroize = "1.8.2"
 
 [dev-dependencies]
 btdt-server = { path = ".", features = ["test"] }
-criterion = { version = "0.7.0", features = ["cargo_bench_support", "plotters", "rayon", "async_tokio"] }
+criterion = { version = "0.8.2", features = ["cargo_bench_support", "plotters", "rayon", "async_tokio"] }
 poem = { version = "3", features = ["test"] }
-rand_core = "0.9.3"
-rand_xoshiro = "0.7.0"
-serial_test = "3.2.0"
+rand_core = "0.10.1"
+rand_xoshiro = "0.8.2"
+serial_test = "4.0.1"
 tokio-stream = "0.1.17"
 
 [lints.clippy]
