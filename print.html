@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-1cfe71d3.js";
+            window.path_to_searchindex_js = "searchindex-186f4c2f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-89348b07.js"></script>
@@ -268,34 +268,35 @@ the <code>-alpine</code> suffix in the tag, e.g. <code>jgosmann/btdt:0.4-alpine<
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="getting-started"><a class="header" href="#getting-started">Getting Started</a></h1>
 <p>This guide will show you the general steps of using <code>btdt</code> to cache files, in particular,
-installed dependencies of a package manager such as <code>npm</code>.
+installed dependencies of a package manager such as <code>pnpm</code>.
 If you are looking to integrate <code>btdt</code> into a CI pipeline,
 you might want to also check out the <a href="#overview">CI-specific integration guides</a>.</p>
 <h2 id="determining-cache-keys"><a class="header" href="#determining-cache-keys">Determining cache keys</a></h2>
 <p>Usually, you will have a file that completely specifies the dependencies and their versions of your project.
-For example, in the JavaScript/NPM ecosystem, this is the <code>package-lock.json</code> file.
+For example, with <code>pnpm</code>, this is the <code>pnpm-lock.yaml</code> file.
 As long as it doesn’t change, the installed dependencies will be the same and could be cached.
 Thus, the primary cache key should be based on this file.</p>
 <p>We can use the <code>btdt hash</code> command to generate a cache key from the file:</p>
-<pre><code class="language-sh">CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+<pre><code class="language-sh">CACHE_KEY=cache-key-$(btdt hash pnpm-lock.yaml)
 </code></pre>
 <p>This calculates a cryptographic hash over the file contents and appends it to the string <code>cache-key-</code>.
 The result could look something like <code>cache-key-f3dd7a501dd93486194e752557585a1996846b9a6df16e76f104e81192b0039f</code>.
-If the <code>package-lock.json</code> file changes, the hash will change as well and the cache key will be different.</p>
+If the <code>pnpm-lock.yaml</code> file changes, the hash will change as well and the cache key will be different.</p>
 <h2 id="trying-to-restore-the-cache"><a class="header" href="#trying-to-restore-the-cache">Trying to restore the cache</a></h2>
-<p>Before we try to install the dependencies, e.g. with <code>npm ci</code>, we can try to restore the cache instead:</p>
+<p>Before we try to install the dependencies, e.g. with <code>pnpm install --frozen-lockfile</code>, we can try to restore the cache
+instead:</p>
 <pre><code class="language-sh">btdt restore --cache path/to/cache --keys $CACHE_KEY node_modules
 RESTORE_EXIT_CODE=$?
 </code></pre>
-<p><code>npm</code> will install the dependencies into <code>node_modules</code>, so we are using this as the target directory.
+<p><code>pnpm</code> will install the dependencies into <code>node_modules</code>, so we are using this as the target directory.
 Furthermore, we will store the exit code because it comes in handy in the next step. It will be <code>0</code> if the cache was
 restored successfully from the first given key, and non-zero otherwise. (Use the <code>--success-rc-on-any-key</code> flag to
 return a zero exit code no matter the key that was used to restore the cache.)</p>
 <h2 id="installing-dependencies-and-storing-the-cache"><a class="header" href="#installing-dependencies-and-storing-the-cache">Installing dependencies and storing the cache</a></h2>
-<p>If the cache could not be restored, we will install the dependencies with <code>npm ci</code>, and then store the installed
-dependencies in the cache:</p>
+<p>If the cache could not be restored, we will install the dependencies with <code>pnpm install --frozen-lockfile</code>, and then
+store the installed dependencies in the cache:</p>
 <pre><code class="language-sh">if [ $RESTORE_EXIT_CODE -ne 0 ]; then
-    npm ci  # Install dependencies
+    pnpm install --frozen-lockfile  # Install dependencies
     btdt store --cache path/to/cache --keys $CACHE_KEY node_modules
 fi
 </code></pre>
@@ -303,13 +304,15 @@ fi
 <p>You can specify multiple cache keys. This allows to have a fallback mechanism. The cache keys will be tried in order
 during the restore operation and allow you to use a cache which might not contain the exact dependencies required, but
 could still speed up the installation if most of them are contained.</p>
-<p>With <code>npm</code> the usage of multiple cache keys could look like this:</p>
-<pre><code class="language-sh">CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+<p>A fallback only pays off if the installation reuses the restored files, removes the ones that are no longer needed,
+and still fails on an outdated lock file.</p>
+<p>With <code>pnpm</code>, the usage of multiple cache keys could look like this:</p>
+<pre><code class="language-sh">CACHE_KEY=cache-key-$(btdt hash pnpm-lock.yaml)
 
 btdt restore --cache path/to/cache --keys "$CACHE_KEY,fallback" node_modules
 RESTORE_EXIT_CODE=$?
 
-npm ci
+pnpm install --frozen-lockfile
 
 if [ $RESTORE_EXIT_CODE -ne 0 ]; then
     btdt store --cache path/to/cache --keys $CACHE_KEY,fallback node_modules
@@ -317,6 +320,12 @@ fi
 </code></pre>
 <p>This will store the latest cached dependencies also under the key <code>fallback</code>. This cache entry will be used, if no more
 specific cache enry is found.</p>
+<blockquote class="blockquote-tag blockquote-tag-warning">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
+<p>Only use fallback keys if the command that runs after the restore also removes files that are no longer needed.
+Otherwise, each store adds the new files to all the files restored from the fallback key, and the cache entry keeps
+growing with every change of the primary key.</p>
+</blockquote>
 <h2 id="using-a-remote-cache"><a class="header" href="#using-a-remote-cache">Using a remote cache</a></h2>
 <p>Instead of using a local filesystem path for the cache, you can also use a remote cache server.
 For this, you need to have a <code>btdt-server</code> instance running somewhere.
@@ -658,7 +667,7 @@ For example, to attenuate an existing token to only allow accessing the cache <c
 new tokens.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="overview"><a class="header" href="#overview">Overview</a></h1>
-<p>While the <a href="getting_started.html">Getting Started</a> guide provides a high-level overview of how to use <code>btdt</code>,
+<p>While the <a href="#getting-started">Getting Started</a> guide provides a high-level overview of how to use <code>btdt</code>,
 this section contains guides for specific CI systems:</p>
 <ul>
 <li><a href="#jenkins">Jenkins</a></li>
@@ -673,7 +682,7 @@ or a remote cache using a <code>btdt-server</code> instance.</p>
 <h2 id="agent-local-cache"><a class="header" href="#agent-local-cache">Agent-local cache</a></h2>
 <p>For an agent-local setup, you only need to <a href="#installation">install the <code>btdt</code> CLI</a> on your Jenkins agents.
 Then you can integrate <code>btdt</code> commands into your pipeline script as described
-in <a href="getting_started.html">Getting Started</a>.
+in <a href="#getting-started">Getting Started</a>.
 Ensure that the cache path you use is writable by the Jenkins agent user.</p>
 <p>An example <code>Jenkinsfile</code> could look like this:</p>
 <pre><code class="language-groovy">#!groovy
@@ -687,8 +696,10 @@ pipeline {
                 sh '''
                     CACHE_PATH=/var/lib/btdt/cache  # Path to cache on the Jenkins agent
                     CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+                    set +e  # Jenkins runs sh with -e, but a cache miss exits non-zero
                     btdt restore --cache "$CACHE_PATH" --keys $CACHE_KEY node_modules
                     RESTORE_EXIT_CODE=$?
+                    set -e
                     if [ $RESTORE_EXIT_CODE -ne 0 ]; then
                         npm ci  # Install dependencies
                         btdt store --cache "$CACHE_PATH" --keys $CACHE_KEY node_modules
@@ -707,7 +718,7 @@ pipeline {
 <h3 id="cleanup-1"><a class="header" href="#cleanup-1">Cleanup</a></h3>
 <p>To prevent the local cache from growing indefinitely, you can set up a periodic cleanup job in Jenkins.
 For each agent, create a new Jenkins pipeline job that runs periodically (e.g., daily or weekly)
-and add a stage that runs the <code>btdt cleanup</code> command on the cache path.
+and add a stage that runs the <code>btdt clean</code> command on the cache path.
 For example:</p>
 <pre><code class="language-groovy">#!groovy
 pipeline {
@@ -722,7 +733,7 @@ pipeline {
             steps {
                 sh '''
                     CACHE_PATH=/var/lib/btdt/cache  # Path to cache on the Jenkins agent
-                    btdt cleanup --cache "$CACHE_PATH" --max-age 7d --max-size 10G
+                    btdt clean --cache "$CACHE_PATH" --max-age 7d --max-size 10G
                 '''
             }
         }
@@ -736,7 +747,7 @@ In addition, you need to <a href="#deployment">have a <code>btdt-server</code> i
 and <a href="#authorization-1">an authorization token generated</a>.</p>
 <p>Provide the authorization token as “secret file” credential in Jenkins (“Manage Jenkins” → “Credentials”).</p>
 <p>Then you can integrate <code>btdt</code> commands into your pipeline script as described
-in <a href="getting_started.html">Getting Started</a>,
+in <a href="#getting-started">Getting Started</a>,
 using the remote cache URL and an authentication token file provided from the Jenkins credential.</p>
 <p>An example <code>Jenkinsfile</code> could look like this:</p>
 <pre><code class="language-groovy">#!groovy
@@ -752,14 +763,16 @@ pipeline {
                             file(credentialsId: 'btdt-auth-token', variable: 'BTDT_AUTH_TOKEN_FILE'),
                     ]) {
                         sh '''
-                            CACHE_URL=http://btdt.example.com:8707/api/caches/my-cache
+                            CACHE_URL=https://btdt.example.com:8707/api/caches/my-cache
                             CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+                            set +e  # Jenkins runs sh with -e, but a cache miss exits non-zero
                             btdt restore \\
                               --cache "$CACHE_URL" \\
                               --auth-token-file "$BTDT_AUTH_TOKEN_FILE" \\
                               --keys $CACHE_KEY \\
                               node_modules
                             RESTORE_EXIT_CODE=$?
+                            set -e
                             if [ $RESTORE_EXIT_CODE -ne 0 ]; then
                                 npm ci  # Install dependencies
                                 btdt store \\
@@ -772,10 +785,10 @@ pipeline {
                     }
                 }
             }
-            stage('Run tests') {
-                steps {
-                    // ...
-                }
+        }
+        stage('Run tests') {
+            steps {
+                // ...
             }
         }
     }
@@ -1030,8 +1043,6 @@ spec:
         fi
         # run tests, build, etc.
 </code></pre>
-<p>Note, if you are using <a href="getting_started.html#using-multiple-cache-keys">fallback keys</a>, you would always want to run
-<code>npm ci</code> to ensure that the dependencies are installed correctly.</p>
 <h3 id="store-the-cache"><a class="header" href="#store-the-cache">Store the cache</a></h3>
 <p>For the cache to provide a benefit, we need to fill it if a cache miss occurred. This requires an additional step
 after the files to cache have been generated (e.g. by running <code>npm ci</code>):</p>
@@ -1237,8 +1248,6 @@ spec:
         fi
         # run tests, build, etc.
 </code></pre>
-<p>Note, if you are using <a href="getting_started.html#using-multiple-cache-keys">fallback keys</a>, you would always want to run
-<code>npm ci</code> to ensure that the dependencies are installed correctly.</p>
 <h3 id="store-the-cache-1"><a class="header" href="#store-the-cache-1">Store the cache</a></h3>
 <p>For the cache to provide a benefit, we need to fill it if a cache miss occurred. This requires an additional step
 after the files to cache have been generated (e.g. by running <code>npm ci</code>):</p>

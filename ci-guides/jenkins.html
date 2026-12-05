@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-1cfe71d3.js";
+            window.path_to_searchindex_js = "../searchindex-186f4c2f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-89348b07.js"></script>
@@ -187,7 +187,7 @@ or a remote cache using a <code>btdt-server</code> instance.</p>
 <h2 id="agent-local-cache"><a class="header" href="#agent-local-cache">Agent-local cache</a></h2>
 <p>For an agent-local setup, you only need to <a href="../install.html">install the <code>btdt</code> CLI</a> on your Jenkins agents.
 Then you can integrate <code>btdt</code> commands into your pipeline script as described
-in <a href="../getting_started.html">Getting Started</a>.
+in <a href="../getting-started.html">Getting Started</a>.
 Ensure that the cache path you use is writable by the Jenkins agent user.</p>
 <p>An example <code>Jenkinsfile</code> could look like this:</p>
 <pre><code class="language-groovy">#!groovy
@@ -201,8 +201,10 @@ pipeline {
                 sh '''
                     CACHE_PATH=/var/lib/btdt/cache  # Path to cache on the Jenkins agent
                     CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+                    set +e  # Jenkins runs sh with -e, but a cache miss exits non-zero
                     btdt restore --cache "$CACHE_PATH" --keys $CACHE_KEY node_modules
                     RESTORE_EXIT_CODE=$?
+                    set -e
                     if [ $RESTORE_EXIT_CODE -ne 0 ]; then
                         npm ci  # Install dependencies
                         btdt store --cache "$CACHE_PATH" --keys $CACHE_KEY node_modules
@@ -221,7 +223,7 @@ pipeline {
 <h3 id="cleanup"><a class="header" href="#cleanup">Cleanup</a></h3>
 <p>To prevent the local cache from growing indefinitely, you can set up a periodic cleanup job in Jenkins.
 For each agent, create a new Jenkins pipeline job that runs periodically (e.g., daily or weekly)
-and add a stage that runs the <code>btdt cleanup</code> command on the cache path.
+and add a stage that runs the <code>btdt clean</code> command on the cache path.
 For example:</p>
 <pre><code class="language-groovy">#!groovy
 pipeline {
@@ -236,7 +238,7 @@ pipeline {
             steps {
                 sh '''
                     CACHE_PATH=/var/lib/btdt/cache  # Path to cache on the Jenkins agent
-                    btdt cleanup --cache "$CACHE_PATH" --max-age 7d --max-size 10G
+                    btdt clean --cache "$CACHE_PATH" --max-age 7d --max-size 10G
                 '''
             }
         }
@@ -250,7 +252,7 @@ In addition, you need to <a href="../btdt-server/deployment.html">have a <code>b
 and <a href="../btdt-server/authorization.html">an authorization token generated</a>.</p>
 <p>Provide the authorization token as “secret file” credential in Jenkins (“Manage Jenkins” → “Credentials”).</p>
 <p>Then you can integrate <code>btdt</code> commands into your pipeline script as described
-in <a href="../getting_started.html">Getting Started</a>,
+in <a href="../getting-started.html">Getting Started</a>,
 using the remote cache URL and an authentication token file provided from the Jenkins credential.</p>
 <p>An example <code>Jenkinsfile</code> could look like this:</p>
 <pre><code class="language-groovy">#!groovy
@@ -266,14 +268,16 @@ pipeline {
                             file(credentialsId: 'btdt-auth-token', variable: 'BTDT_AUTH_TOKEN_FILE'),
                     ]) {
                         sh '''
-                            CACHE_URL=http://btdt.example.com:8707/api/caches/my-cache
+                            CACHE_URL=https://btdt.example.com:8707/api/caches/my-cache
                             CACHE_KEY=cache-key-$(btdt hash package-lock.json)
+                            set +e  # Jenkins runs sh with -e, but a cache miss exits non-zero
                             btdt restore \\
                               --cache "$CACHE_URL" \\
                               --auth-token-file "$BTDT_AUTH_TOKEN_FILE" \\
                               --keys $CACHE_KEY \\
                               node_modules
                             RESTORE_EXIT_CODE=$?
+                            set -e
                             if [ $RESTORE_EXIT_CODE -ne 0 ]; then
                                 npm ci  # Install dependencies
                                 btdt store \\
@@ -286,10 +290,10 @@ pipeline {
                     }
                 }
             }
-            stage('Run tests') {
-                steps {
-                    // ...
-                }
+        }
+        stage('Run tests') {
+            steps {
+                // ...
             }
         }
     }
