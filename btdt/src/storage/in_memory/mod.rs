@@ -77,13 +77,11 @@ impl Storage for InMemoryStorage {
 
             dir = match dir.get_mut(component.name) {
                 Some(Node::Dir(dir)) => dir,
-                _ => {
-                    return Err(io::Error::new(
-                        ErrorKind::NotFound,
-                        "No such file or directory",
-                    ))
-                    .with_path(first_n_path_components(path, i + 1)?);
+                Some(Node::File(_)) => {
+                    return Err(io::Error::new(ErrorKind::NotADirectory, "Not a directory"))
+                        .with_path(first_n_path_components(path, i + 1)?);
                 }
+                None => return Ok(()),
             };
         }
 
@@ -179,6 +177,10 @@ impl Storage for InMemoryStorage {
                     size: match node {
                         Node::Dir(dir) => dir.size() as u64,
                         Node::File(file) => file.size() as u64,
+                    },
+                    modified: match node {
+                        Node::Dir(_) => None,
+                        Node::File(file) => Some(file.modified()),
                     },
                 })
             })

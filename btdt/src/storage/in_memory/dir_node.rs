@@ -63,13 +63,8 @@ impl DirNode {
                 ));
             }
             self.0.remove(name);
-            Ok(())
-        } else {
-            Err(IoPathError::new(
-                io::Error::new(ErrorKind::NotFound, "No such file or directory"),
-                name,
-            ))
         }
+        Ok(())
     }
 
     pub fn create_file(&mut self, name: &str) -> IoPathResult<FileWriter> {
