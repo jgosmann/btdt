@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/jgosmann/btdt/compare/btdt-server-v0.4.5...btdt-server-v0.5.0) - 2026-12-07
+
+### Added
+
+- [**breaking**] Add the modification time of files to `StorageEntry`
+
+### Fixed
+
+- Tolerate files deleted concurrently during cache cleanup
+- Delete unreferenced blobs during cache cleanup
+- Skip files deleted while listing a filesystem storage directory
+
+### Other
+
+- Prepare v0.4.5 hotfix release
+- Fix packaging of TLS test certificate
+- Upgrade dependencies
+- Merge pull request #37 from jgosmann/release-plz-2026-03-19T18-09-15Z
+- Merge pull request #40 from mkaindl/clean-unreferenced-blobs
+- Only compile the HTTP client doc example
+
+## [0.5.0](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.5...btdt-cli-v0.5.0) - 2026-12-07
+
+### Added
+
+- [**breaking**] Add the modification time of files to `StorageEntry`
+
+### Fixed
+
+- Tolerate files deleted concurrently during cache cleanup
+- Delete unreferenced blobs during cache cleanup
+- Skip files deleted while listing a filesystem storage directory
+
+### Other
+
+- Prepare v0.4.5 hotfix release
+- Fix clippy lint
+- Upgrade dependencies
+- Merge pull request #37 from jgosmann/release-plz-2026-03-19T18-09-15Z
+- Merge pull request #40 from mkaindl/clean-unreferenced-blobs
+- Only compile the HTTP client doc example
+
 ## [0.4.5](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.4...btdt-cli-v0.4.5) - 2026-11-29
 
 ### Fixed
