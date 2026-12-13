@@ -1,8 +1,10 @@
 //! Serialization and deserialization of metadata for cache entries.
 
+use crate::cache::Compression;
 use crate::cache::blob_id::BlobId;
 use chrono::{DateTime, Utc};
-use rkyv::util::AlignedVec;
+use rkyv::ser::writer::IoWriter;
+use rkyv::util::Align;
 use rkyv::{Archive, Serialize, rancor};
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter};
@@ -20,12 +22,17 @@ struct MetaV1 {
     latest_access_nsecs: u32,
 }
 
-const _META_V1_SCRATCH_SIZE: usize = 0;
+#[derive(Archive, Clone, Debug, Serialize, PartialEq)]
+#[rkyv(compare(PartialEq), attr(derive(Debug)))]
+#[repr(C)]
+struct MetaV2Ext {
+    compression: Compression,
+}
 
 impl MetaV1 {
-    pub fn new(blob_id: BlobId, latest_access: DateTime<Utc>) -> Self {
+    pub fn new(version: u16, blob_id: BlobId, latest_access: DateTime<Utc>) -> Self {
         Self {
-            version: 1,
+            version,
             blob_id,
             latest_access: latest_access.timestamp(),
             latest_access_nsecs: latest_access.timestamp_subsec_nanos(),
@@ -33,12 +40,22 @@ impl MetaV1 {
     }
 }
 
-pub const META_MAX_SIZE: usize = 40;
+impl MetaV2Ext {
+    pub fn new(compression: Compression) -> Self {
+        Self { compression }
+    }
+}
+
+const META_V1_SIZE: usize = size_of::<ArchivedMetaV1>();
+const META_V2_SIZE: usize = META_V1_SIZE + size_of::<ArchivedMetaV2Ext>();
+
+pub const META_MAX_SIZE: usize = META_V2_SIZE;
 
 #[derive(Debug)]
 pub struct Meta<T> {
     data: T,
     archive_view: NonNull<ArchivedMetaV1>,
+    compression: Compression,
     _pin: PhantomPinned,
 }
 
@@ -47,31 +64,62 @@ pub struct Meta<T> {
 // Thus, send is safe.
 unsafe impl<T: Send> Send for Meta<T> {}
 
-impl Meta<AlignedVec> {
-    pub fn new(blob_id: BlobId, latest_access: DateTime<Utc>) -> Pin<Box<Self>> {
-        let meta = MetaV1::new(blob_id, latest_access);
-        let data = rkyv::to_bytes::<rancor::Error>(&meta).expect("failed to serialize meta");
+impl Meta<Align<[u8; META_MAX_SIZE]>> {
+    pub fn new(
+        blob_id: BlobId,
+        latest_access: DateTime<Utc>,
+        compression: Compression,
+    ) -> Pin<Box<Self>> {
+        let mut data = Align([0u8; META_MAX_SIZE]);
+        let writer = IoWriter::new(&mut data[..]);
+
+        let meta = MetaV1::new(2, blob_id, latest_access);
+        let meta_v2_ext = MetaV2Ext::new(compression);
+
+        let writer = rkyv::api::high::to_bytes_in::<_, rancor::Error>(&meta, writer)
+            .expect("failed to serialize meta");
+        let _writer = rkyv::api::high::to_bytes_in::<_, rancor::Error>(&meta_v2_ext, writer)
+            .expect("failed to serialize meta v2 extension");
+
         let mut boxed_meta = Box::new(Self {
             data,
             archive_view: NonNull::dangling(),
+            compression,
             _pin: PhantomPinned,
         });
         // TODO access_mut?
-        boxed_meta.archive_view =
-            NonNull::from(rkyv::access::<ArchivedMetaV1, rancor::Error>(&boxed_meta.data).unwrap());
+        boxed_meta.archive_view = NonNull::from(
+            rkyv::access::<ArchivedMetaV1, rancor::Error>(
+                &boxed_meta.data[..size_of::<ArchivedMetaV1>()],
+            )
+            .unwrap(),
+        );
         Box::into_pin(boxed_meta)
     }
 }
 
-impl<T: AsMut<[u8]>> Meta<T> {
-    pub fn from_bytes(data: T) -> Result<Pin<Box<Self>>, DeserializationError<impl Debug>> {
+impl Meta<Align<[u8; META_MAX_SIZE]>> {
+    pub fn from_bytes(
+        data: Align<[u8; META_MAX_SIZE]>,
+    ) -> Result<Pin<Box<Self>>, DeserializationError<impl Debug>> {
         let mut boxed_meta = Box::new(Self {
             data,
             archive_view: NonNull::dangling(),
+            compression: Compression::Uncompressed,
             _pin: PhantomPinned,
         });
-        let meta = rkyv::access::<ArchivedMetaV1, rancor::Error>(boxed_meta.data.as_mut())?;
+        let meta = rkyv::access::<ArchivedMetaV1, rancor::Error>(
+            &boxed_meta.data.as_mut()[..META_V1_SIZE],
+        )?;
         boxed_meta.archive_view = NonNull::from(meta);
+        if meta.version >= 2 {
+            let meta_v2_ext = rkyv::access::<ArchivedMetaV2Ext, rancor::Error>(
+                &boxed_meta.data[META_V1_SIZE..META_V2_SIZE],
+            )?;
+            let compression =
+                rkyv::deserialize::<Compression, rancor::Error>(&meta_v2_ext.compression)?;
+            boxed_meta.compression = compression;
+        }
         Ok(Box::into_pin(boxed_meta))
     }
 
@@ -85,7 +133,7 @@ impl<T: AsMut<[u8]>> Meta<T> {
     }
 }
 
-impl<T: AsRef<[u8]>> Meta<T> {
+impl Meta<Align<[u8; META_MAX_SIZE]>> {
     pub fn blob_id(&self) -> &BlobId {
         // Safety: self.archive_view is always a valid pointer after initialization
         let archive_view = unsafe { self.archive_view.as_ref() };
@@ -101,9 +149,13 @@ impl<T: AsRef<[u8]>> Meta<T> {
         )
         .ok_or(DeserializationError::from(()))
     }
+
+    pub fn compression(&self) -> Compression {
+        self.compression
+    }
 }
 
-impl<T: AsRef<[u8]>> AsRef<[u8]> for Meta<T> {
+impl AsRef<[u8]> for Meta<Align<[u8; META_MAX_SIZE]>> {
     fn as_ref(&self) -> &[u8] {
         self.data.as_ref()
     }
@@ -140,9 +192,10 @@ mod tests {
         let date = DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
             .unwrap()
             .to_utc();
-        let meta = Meta::new(blob_id.to_owned(), date);
+        let meta = Meta::new(blob_id.to_owned(), date, Compression::Compressed);
         assert_eq!(meta.blob_id(), blob_id);
         assert_eq!(meta.latest_access().unwrap(), date);
+        assert_eq!(meta.compression, Compression::Compressed);
     }
 
     #[test]
@@ -150,7 +203,7 @@ mod tests {
         let mut date = DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
             .unwrap()
             .to_utc();
-        let mut meta = Meta::new([0; BLOB_ID_SIZE], date);
+        let mut meta = Meta::new([0; BLOB_ID_SIZE], date, Compression::Uncompressed);
         date = date.add(chrono::Duration::days(1));
         meta.set_latest_access(date);
         assert_eq!(meta.latest_access().unwrap(), date);
@@ -163,14 +216,47 @@ mod tests {
             DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
                 .unwrap()
                 .to_utc(),
+            Compression::Compressed,
         );
-        let data = Vec::from(meta_in.deref().as_ref());
+        let mut data = Align([0u8; META_MAX_SIZE]);
+        data.copy_from_slice(meta_in.deref().as_ref());
         let meta_out = Meta::from_bytes(data).unwrap();
         assert_eq!(meta_in.blob_id(), meta_out.blob_id());
         assert_eq!(
             meta_in.latest_access().unwrap(),
             meta_out.latest_access().unwrap()
         );
+        assert_eq!(meta_in.compression, meta_out.compression);
+    }
+
+    #[test]
+    fn test_can_read_and_update_meta_v1() {
+        let date = DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
+            .unwrap()
+            .to_utc();
+        let meta_v1 = MetaV1::new(1, [0; BLOB_ID_SIZE], date);
+
+        let mut data = Align([0u8; META_MAX_SIZE]);
+        let mut ser = rkyv::to_bytes::<rancor::Error>(&meta_v1).unwrap();
+        ser.extend_from_slice(&[0]);
+        data.copy_from_slice(ser.as_ref());
+        let mut meta = Meta::from_bytes(data).unwrap();
+
+        assert_eq!(meta.blob_id(), &meta_v1.blob_id);
+        assert_eq!(meta.latest_access().unwrap(), date);
+        assert_eq!(meta.compression, Compression::Uncompressed);
+
+        let date = DateTime::parse_from_rfc3339("2026-01-24T20:47:33.123Z")
+            .unwrap()
+            .to_utc();
+        meta.set_latest_access(date);
+        let mut data = Align([0u8; META_MAX_SIZE]);
+        data.copy_from_slice(meta.deref().as_ref());
+        let meta_updated = Meta::from_bytes(data).unwrap();
+
+        assert_eq!(meta_updated.blob_id(), &meta_v1.blob_id);
+        assert_eq!(meta_updated.latest_access().unwrap(), date);
+        assert_eq!(meta_updated.compression, Compression::Uncompressed);
     }
 
     #[test]
@@ -180,6 +266,7 @@ mod tests {
             DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
                 .unwrap()
                 .to_utc(),
+            Compression::Uncompressed,
         );
         let serialized_size = meta.deref().as_ref().len();
         assert_eq!(
