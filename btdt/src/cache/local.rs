@@ -37,10 +37,10 @@ const UNREFERENCED_BLOB_GRACE_PERIOD: TimeDelta = TimeDelta::hours(1);
 /// use btdt::util::close::Close;
 ///
 /// # fn main() -> io::Result<()> {
-/// use btdt::cache::Cache;
+/// use btdt::cache::{Cache, Compression};
 /// use btdt::error::WithPath;
 /// let mut cache = LocalCache::new(InMemoryStorage::new());
-/// let mut writer = cache.set(&["cache-key"])?;
+/// let mut writer = cache.set(&["cache-key"], Compression::Uncompressed)?;
 /// writer.write_all(b"Hello, world!")?;
 /// writer.close()?;
 /// let mut buf = String::new();
@@ -134,9 +134,9 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
         Ok(None)
     }
 
-    fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
+    fn set(&self, keys: &[&str], compression: Compression) -> IoPathResult<Self::Writer> {
         let blob_id = self.blob_id_factory.new_id();
-        let meta = Meta::new(blob_id, self.clock.now(), Compression::Uncompressed);
+        let meta = Meta::new(blob_id, self.clock.now(), compression);
         let blob_path = Self::blob_path(&blob_id);
         let blob_writer = self.storage.put(&blob_path)?;
         let meta_writers = keys
@@ -374,6 +374,40 @@ mod tests {
         let mut cache = LocalCache::new(storage);
         cache_entry_with_content(&mut cache, &["key"], "Hello, world!").unwrap();
         assert_cache_entry_with_content(&cache, &["key"], "key", "Hello, world!");
+    }
+
+    #[test]
+    fn test_roundtrip_compression_info() {
+        let storage = InMemoryStorage::new();
+        let cache = LocalCache::new(storage);
+
+        cache
+            .set(&["uncompressed"], Compression::Uncompressed)
+            .unwrap()
+            .close()
+            .unwrap();
+        cache
+            .set(&["compressed"], Compression::Compressed)
+            .unwrap()
+            .close()
+            .unwrap();
+
+        assert_eq!(
+            cache
+                .get(&["uncompressed"])
+                .expect("IO failure getting cache entry")
+                .expect("cache entry not found")
+                .compression,
+            Compression::Uncompressed
+        );
+        assert_eq!(
+            cache
+                .get(&["compressed"])
+                .expect("IO failure getting cache entry")
+                .expect("cache entry not found")
+                .compression,
+            Compression::Compressed
+        );
     }
 
     #[test]
@@ -628,7 +662,7 @@ mod tests {
         keys: &[&str],
         content: &str,
     ) -> IoPathResult<()> {
-        let mut writer = cache.set(keys)?;
+        let mut writer = cache.set(keys, Compression::Uncompressed)?;
         let pseudo_path = keys.join(", ");
         writer
             .write_all(content.as_bytes())
