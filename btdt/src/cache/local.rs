@@ -9,7 +9,7 @@ use crate::util::clock::{Clock, SystemClock};
 use crate::util::close::Close;
 use crate::util::encoding::ICASE_NOPAD_ALPHANUMERIC_ENCODING;
 use chrono::{DateTime, TimeDelta, Utc};
-use rkyv::util::AlignedVec;
+use rkyv::util::Align;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::io;
@@ -102,7 +102,7 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
 
 impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
     type Reader = S::Reader;
-    type Writer = CacheWriter<S, AlignedVec>;
+    type Writer = CacheWriter<S>;
 
     fn get<'a>(&self, keys: &[&'a str]) -> IoPathResult<Option<CacheHit<'a, Self::Reader>>> {
         for key in keys {
@@ -124,7 +124,7 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
                                 key,
                                 reader: file_handle.reader,
                                 size_hint: Some(file_handle.size_hint),
-                                compression: Compression::Uncompressed,
+                                compression: meta.compression(),
                             }));
                         }
                         Err(err) => match err.io_error().kind() {
@@ -144,7 +144,7 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
 
     fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
         let blob_id = self.blob_id_factory.new_id();
-        let meta = Meta::new(blob_id, self.clock.now());
+        let meta = Meta::new(blob_id, self.clock.now(), Compression::Uncompressed);
         let blob_path = Self::blob_path(&blob_id);
         let blob_writer = self.storage.put(&blob_path)?;
         let meta_writers = keys
@@ -234,10 +234,18 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         Ok(())
     }
 
-    fn read_meta(&self, path: &str) -> IoPathResult<Pin<Box<Meta<[u8; META_MAX_SIZE]>>>> {
+    fn read_meta(&self, path: &str) -> IoPathResult<Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>> {
         let mut reader = self.storage.get(path)?.reader;
-        let mut meta_data = [0u8; META_MAX_SIZE];
-        reader.read_exact(meta_data.as_mut()).no_path()?;
+        let mut meta_data = Align([0u8; META_MAX_SIZE]);
+        let mut bytes_read = 0;
+        while bytes_read < meta_data.len() {
+            let n = reader.read(&mut meta_data[bytes_read..]).no_path()?;
+            bytes_read += n;
+            if n == 0 {
+                break;
+            }
+        }
+
         Meta::from_bytes(meta_data).map_err(|err| {
             IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("{err:?}")))
         })
@@ -288,14 +296,18 @@ struct SubdirFile {
 }
 
 /// A writer for a cache entry.
-pub struct CacheWriter<S: Storage, M: AsRef<[u8]>> {
+pub struct CacheWriter<S: Storage> {
     blob_writer: S::Writer,
     meta_writers: Vec<S::Writer>,
-    meta: Pin<Box<Meta<M>>>,
+    meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>,
 }
 
-impl<S: Storage, M: AsRef<[u8]>> CacheWriter<S, M> {
-    fn new(blob_writer: S::Writer, meta_writers: Vec<S::Writer>, meta: Pin<Box<Meta<M>>>) -> Self {
+impl<S: Storage> CacheWriter<S> {
+    fn new(
+        blob_writer: S::Writer,
+        meta_writers: Vec<S::Writer>,
+        meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>,
+    ) -> Self {
         CacheWriter {
             blob_writer,
             meta_writers,
@@ -304,7 +316,7 @@ impl<S: Storage, M: AsRef<[u8]>> CacheWriter<S, M> {
     }
 }
 
-impl<S: Storage, M: AsRef<[u8]>> Write for CacheWriter<S, M> {
+impl<S: Storage> Write for CacheWriter<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.blob_writer.write(buf)
     }
@@ -314,7 +326,7 @@ impl<S: Storage, M: AsRef<[u8]>> Write for CacheWriter<S, M> {
     }
 }
 
-impl<S: Storage, M: AsRef<[u8]>> Close for CacheWriter<S, M> {
+impl<S: Storage> Close for CacheWriter<S> {
     fn close(self) -> io::Result<()> {
         self.blob_writer.close()?;
         for mut writer in self.meta_writers {
@@ -392,9 +404,9 @@ mod tests {
         let mut meta_reader = storage
             .get(&LocalCache::<InMemoryStorage>::meta_path("key"))
             .unwrap();
-        let mut buf = Vec::with_capacity(META_MAX_SIZE);
-        meta_reader.reader.read_to_end(&mut buf).unwrap();
-        let meta = Meta::from_bytes(&mut buf).unwrap();
+        let mut buf = Align([0u8; META_MAX_SIZE]);
+        meta_reader.reader.read_exact(buf.as_mut()).unwrap();
+        let meta = Meta::from_bytes(buf).unwrap();
         assert_eq!(meta.deref().latest_access().unwrap(), clock.now());
     }
 
