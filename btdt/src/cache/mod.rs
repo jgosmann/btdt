@@ -4,8 +4,8 @@
 
 use crate::error::IoPathResult;
 use crate::util::close::Close;
-use std::io::{Read, Write};
 use rkyv::{Archive, Deserialize, Serialize};
+use std::io::{Read, Write};
 
 pub mod blob_id;
 pub mod cache_dispatcher;
@@ -39,7 +39,7 @@ pub trait Cache {
     ///
     /// The writer must be finalized by calling [Close::close] to make the data available
     /// atomically.
-    fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer>;
+    fn set(&self, keys: &[&str], compression: Compression) -> IoPathResult<Self::Writer>;
 }
 
 /// Returned on a successful cache get operation.
@@ -64,4 +64,40 @@ pub struct CacheHit<'a, Reader: Read> {
 pub enum Compression {
     Uncompressed,
     Compressed,
+}
+
+impl Compression {
+    pub fn mime_structured_syntax_suffix(&self) -> &'static str {
+        match self {
+            Compression::Uncompressed => "",
+            Compression::Compressed => "+gzip",
+        }
+    }
+}
+
+impl TryFrom<&str> for Compression {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "" => Ok(Compression::Uncompressed),
+            "+gzip" => Ok(Compression::Compressed),
+            _ => Err("invalid compression"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_compression_structured_syntax_suffix_roundtrip() {
+        for compression in [
+            super::Compression::Uncompressed,
+            super::Compression::Compressed,
+        ] {
+            let suffix = compression.mime_structured_syntax_suffix();
+            let parsed = super::Compression::try_from(suffix).unwrap();
+            assert_eq!(compression, parsed);
+        }
+    }
 }

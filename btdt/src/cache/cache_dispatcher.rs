@@ -2,7 +2,7 @@
 
 use crate::cache::local::LocalCache;
 use crate::cache::remote::RemoteCache;
-use crate::cache::{Cache, CacheHit};
+use crate::cache::{Cache, CacheHit, Compression};
 use crate::error::IoPathResult;
 use crate::storage::filesystem::FilesystemStorage;
 use crate::storage::in_memory::InMemoryStorage;
@@ -49,7 +49,7 @@ impl Cache for CacheDispatcher {
                     key,
                     reader: Box::new(reader) as Box<dyn Read + Send>,
                     size_hint,
-                    compression
+                    compression,
                 },
             ),
             CacheDispatcher::Remote(cache) => cache.get(keys)?.map(
@@ -68,11 +68,11 @@ impl Cache for CacheDispatcher {
         })
     }
 
-    fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
+    fn set(&self, keys: &[&str], compression: Compression) -> IoPathResult<Self::Writer> {
         match self {
-            Self::InMemory(cache) => cache.set(keys).map(CacheWriter::InMemory),
-            Self::Filesystem(cache) => cache.set(keys).map(CacheWriter::Filesystem),
-            CacheDispatcher::Remote(cache) => cache.set(keys).map(CacheWriter::Remote),
+            Self::InMemory(cache) => cache.set(keys, compression).map(CacheWriter::InMemory),
+            Self::Filesystem(cache) => cache.set(keys, compression).map(CacheWriter::Filesystem),
+            CacheDispatcher::Remote(cache) => cache.set(keys, compression).map(CacheWriter::Remote),
         }
     }
 }

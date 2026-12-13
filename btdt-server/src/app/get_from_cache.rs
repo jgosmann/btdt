@@ -21,6 +21,9 @@ pub enum GetFromCacheResponse {
         /// The cache key that was used to retrieve the data.
         #[oai(header = "Btdt-Cache-Key")]
         String,
+        /// Content type of the response body. This is set to `application/x-tar` for tarball responses.
+        #[oai(header = "Content-Type")]
+        String,
     ),
 }
 
@@ -35,6 +38,10 @@ where
                 hit.size_hint,
             ))),
             hit.key.to_string(),
+            format!(
+                "application/x-tar{}",
+                hit.compression.mime_structured_syntax_suffix()
+            ),
         )
     }
 }

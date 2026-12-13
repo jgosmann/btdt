@@ -1,7 +1,7 @@
 //! A pipeline defines how multiple files a processed to be stored in the cache, e.g. by archiving
 //! them in TAR format and potentially compressing them.
 
-use crate::cache::Cache;
+use crate::cache::{Cache, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::util::close::Close;
 use ignore::overrides::Override;
@@ -102,7 +102,7 @@ impl<C: Cache> Pipeline<C> {
         source: impl AsRef<Path>,
         overrides: Override,
     ) -> IoPathResult<()> {
-        let mut writer = BufWriter::new(self.cache.set(keys)?);
+        let mut writer = BufWriter::new(self.cache.set(keys, Compression::Uncompressed)?);
         {
             let mut archive = tar::Builder::new(&mut writer);
             archive.follow_symlinks(false);
