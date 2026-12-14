@@ -2,13 +2,14 @@
 //! them in TAR format and potentially compressing them.
 
 use crate::cache::{Cache, Compression};
+use crate::compression::{CompressingWriter, CompressionSettings, DecompressingReader};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::util::close::Close;
 use ignore::overrides::Override;
 use ignore::{Error, WalkBuilder};
 use std::fs::File;
 use std::io;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::Path;
 use tar::{Builder, EntryType, Header};
 
@@ -69,9 +70,12 @@ impl<C: Cache> Pipeline<C> {
         destination: impl AsRef<Path>,
     ) -> IoPathResult<Option<&'a str>> {
         if let Some(cache_hit) = self.cache.get(keys)? {
-            tar::Archive::new(cache_hit.reader)
-                .unpack(destination.as_ref())
-                .with_path(destination.as_ref())?;
+            tar::Archive::new(DecompressingReader::new(
+                cache_hit.reader,
+                cache_hit.compression,
+            ))
+            .unpack(destination.as_ref())
+            .with_path(destination.as_ref())?;
             Ok(Some(cache_hit.key))
         } else {
             Ok(None)
@@ -102,7 +106,10 @@ impl<C: Cache> Pipeline<C> {
         source: impl AsRef<Path>,
         overrides: Override,
     ) -> IoPathResult<()> {
-        let mut writer = BufWriter::new(self.cache.set(keys, Compression::Uncompressed)?);
+        let mut writer = CompressingWriter::new(
+            self.cache.set(keys, Compression::Uncompressed)?,
+            CompressionSettings::Uncompressed,
+        );
         {
             let mut archive = tar::Builder::new(&mut writer);
             archive.follow_symlinks(false);
@@ -111,7 +118,7 @@ impl<C: Cache> Pipeline<C> {
         }
         writer
             .into_inner()
-            .map_err(|e| e.into())
+            .map_err(|e| e.into_error())
             .and_then(Close::close)
             .with_path(source.as_ref())?;
         Ok(())

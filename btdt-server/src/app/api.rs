@@ -384,7 +384,7 @@ mod tests {
 
     #[tokio::test]
     async fn roundtrip_caches_endpoint() {
-        for compression in [Compression::Uncompressed, Compression::Compressed] {
+        for compression in [Compression::Uncompressed, Compression::Brotli] {
             let content_type = format!(
                 "application/x-tar{}",
                 compression.mime_structured_syntax_suffix()

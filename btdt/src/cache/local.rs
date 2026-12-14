@@ -370,7 +370,7 @@ mod tests {
             .close()
             .unwrap();
         cache
-            .set(&["compressed"], Compression::Compressed)
+            .set(&["compressed"], Compression::Brotli)
             .unwrap()
             .close()
             .unwrap();
@@ -389,7 +389,7 @@ mod tests {
                 .expect("IO failure getting cache entry")
                 .expect("cache entry not found")
                 .compression,
-            Compression::Compressed
+            Compression::Brotli
         );
     }
 

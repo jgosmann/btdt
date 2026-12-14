@@ -18,6 +18,7 @@ pub mod cache;
 pub mod error;
 pub mod pipeline;
 pub mod storage;
+pub mod compression;
 
 pub mod util {
     //! Collects traits, functions, etc. that are not directly related to the main concepts of `btdt`.
