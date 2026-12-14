@@ -354,7 +354,7 @@ mod tests {
     fn test_get_returns_data_for_cache_hit() -> io::Result<()> {
         for (compression, content_type) in [
             (Compression::Uncompressed, "application/x-tar"),
-            (Compression::Compressed, "application/x-tar+gzip"),
+            (Compression::Brotli, "application/x-tar+brotli"),
         ] {
             let test_server = TestServer::start(
                 format!("HTTP/1.1 200 Ok\r\nBtdt-Cache-Key: existent\r\nContent-Type: {}\r\nContent-Length: 8\r\n\r\nHello!\r\n",
@@ -432,7 +432,7 @@ mod tests {
     fn test_set_sends_data_to_remote_cache() -> io::Result<()> {
         for (compression, content_type) in [
             (Compression::Uncompressed, "application/x-tar"),
-            (Compression::Compressed, "application/x-tar+gzip"),
+            (Compression::Brotli, "application/x-tar+brotli"),
         ] {
             let test_server = TestServer::start(EMPTY_RESPONSE.into()).unwrap();
             let addr = test_server.addr();

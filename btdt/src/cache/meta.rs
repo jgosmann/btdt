@@ -192,10 +192,10 @@ mod tests {
         let date = DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
             .unwrap()
             .to_utc();
-        let meta = Meta::new(blob_id.to_owned(), date, Compression::Compressed);
+        let meta = Meta::new(blob_id.to_owned(), date, Compression::Brotli);
         assert_eq!(meta.blob_id(), blob_id);
         assert_eq!(meta.latest_access().unwrap(), date);
-        assert_eq!(meta.compression, Compression::Compressed);
+        assert_eq!(meta.compression, Compression::Brotli);
     }
 
     #[test]
@@ -216,7 +216,7 @@ mod tests {
             DateTime::parse_from_rfc3339("2025-01-24T20:47:33.123Z")
                 .unwrap()
                 .to_utc(),
-            Compression::Compressed,
+            Compression::Brotli,
         );
         let mut data = Align([0u8; META_MAX_SIZE]);
         data.copy_from_slice(meta_in.deref().as_ref());

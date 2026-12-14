@@ -63,14 +63,14 @@ pub struct CacheHit<'a, Reader: Read> {
 #[repr(C)]
 pub enum Compression {
     Uncompressed,
-    Compressed,
+    Brotli,
 }
 
 impl Compression {
     pub fn mime_structured_syntax_suffix(&self) -> &'static str {
         match self {
             Compression::Uncompressed => "",
-            Compression::Compressed => "+gzip",
+            Compression::Brotli => "+brotli",
         }
     }
 }
@@ -81,7 +81,7 @@ impl TryFrom<&str> for Compression {
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
             "" => Ok(Compression::Uncompressed),
-            "+gzip" => Ok(Compression::Compressed),
+            "+brotli" => Ok(Compression::Brotli),
             _ => Err("invalid compression"),
         }
     }
@@ -91,10 +91,7 @@ impl TryFrom<&str> for Compression {
 mod tests {
     #[test]
     fn test_compression_structured_syntax_suffix_roundtrip() {
-        for compression in [
-            super::Compression::Uncompressed,
-            super::Compression::Compressed,
-        ] {
+        for compression in [super::Compression::Uncompressed, super::Compression::Brotli] {
             let suffix = compression.mime_structured_syntax_suffix();
             let parsed = super::Compression::try_from(suffix).unwrap();
             assert_eq!(compression, parsed);
