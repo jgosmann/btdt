@@ -123,9 +123,9 @@ impl FromRequest<'_> for CompressionHeader {
     }
 }
 
-impl Into<Compression> for CompressionHeader {
-    fn into(self) -> Compression {
-        self.0
+impl From<CompressionHeader> for Compression {
+    fn from(header: CompressionHeader) -> Self {
+        header.0
     }
 }
 
