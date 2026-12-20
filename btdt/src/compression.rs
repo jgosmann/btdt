@@ -8,6 +8,15 @@ pub enum CompressionSettings {
     Brotli { q: u32, lgwin: u32 },
 }
 
+impl From<&CompressionSettings> for Compression {
+    fn from(value: &CompressionSettings) -> Self {
+        match value {
+            CompressionSettings::Uncompressed => Compression::Uncompressed,
+            CompressionSettings::Brotli { .. } => Compression::Brotli,
+        }
+    }
+}
+
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
     Brotli(CompressorWriter<W>),

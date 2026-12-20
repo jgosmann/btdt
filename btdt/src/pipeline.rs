@@ -104,12 +104,13 @@ impl<C: Cache> Pipeline<C> {
         &mut self,
         keys: &[&str],
         source: impl AsRef<Path>,
-        StoreOptions { overrides }: StoreOptions,
+        StoreOptions {
+            overrides,
+            compression,
+        }: StoreOptions,
     ) -> IoPathResult<()> {
-        let mut writer = CompressingWriter::new(
-            self.cache.set(keys, Compression::Uncompressed)?,
-            CompressionSettings::Uncompressed,
-        );
+        let mut writer =
+            CompressingWriter::new(self.cache.set(keys, (&compression).into())?, compression);
         {
             let mut archive = tar::Builder::new(&mut writer);
             archive.follow_symlinks(false);
@@ -184,17 +185,24 @@ impl<C: Cache> Pipeline<C> {
 #[derive(Clone, Debug)]
 pub struct StoreOptions {
     overrides: Override,
+    compression: CompressionSettings,
 }
 
 impl StoreOptions {
     pub fn new() -> Self {
         StoreOptions {
             overrides: Override::empty(),
+            compression: CompressionSettings::Uncompressed,
         }
     }
 
     pub fn with_overrides(mut self, overrides: Override) -> Self {
         self.overrides = overrides;
+        self
+    }
+
+    pub fn with_compression(mut self, compression: CompressionSettings) -> Self {
+        self.compression = compression;
         self
     }
 }
@@ -460,6 +468,41 @@ subpath/**/ignore
         pipeline.restore(&["cache-key"], &destination_path).unwrap();
 
         assert_eq!(expected.compare_with(&destination_path).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn test_store_with_compression() {
+        let cache = LocalCache::new(InMemoryStorage::new());
+        let mut pipeline = Pipeline::new(cache);
+
+        let spec = DirSpec::create_unix_fixture();
+
+        let tempdir = tempdir().unwrap();
+        let source_path = tempdir.path().join("source-root");
+        spec.create(source_path.as_ref()).unwrap();
+        pipeline
+            .store_with_options(
+                &["cache-key"],
+                &source_path,
+                StoreOptions::new()
+                    .with_compression(CompressionSettings::Brotli { q: 11, lgwin: 22 }),
+            )
+            .unwrap();
+
+        let destination_path = tempdir.path().join("destination-root");
+        pipeline.restore(&["cache-key"], &destination_path).unwrap();
+
+        assert_eq!(spec.compare_with(&destination_path).unwrap(), vec![]);
+
+        assert_eq!(
+            pipeline
+                .into_cache()
+                .get(&["cache-key"])
+                .unwrap()
+                .unwrap()
+                .compression,
+            Compression::Brotli
+        );
     }
 
     #[test]
