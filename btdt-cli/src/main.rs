@@ -7,7 +7,7 @@ use btdt::cache::cache_dispatcher::CacheDispatcher;
 use btdt::cache::local::LocalCache;
 use btdt::cache::remote::RemoteCache;
 use btdt::cache::remote::http::HttpClient;
-use btdt::pipeline::Pipeline;
+use btdt::pipeline::{Pipeline, StoreOptions};
 use btdt::storage::filesystem::FilesystemStorage;
 use btdt::util::humanbytes;
 use clap::{Args, Parser, Subcommand};
@@ -253,12 +253,14 @@ fn main() -> Result<ExitCode, anyhow::Error> {
 
             entries_ref
                 .to_pipeline()?
-                .store_with_overrides(
+                .store_with_options(
                     &entries_ref.keys(),
                     &source_dir,
-                    override_builder
-                        .build()
-                        .with_context(|| "Invalid exclude globs")?,
+                    StoreOptions::new().with_overrides(
+                        override_builder
+                            .build()
+                            .with_context(|| "Invalid exclude globs")?,
+                    ),
                 )
                 .with_context(|| format!("Could not cache: {}", source_dir.display()))?;
         }

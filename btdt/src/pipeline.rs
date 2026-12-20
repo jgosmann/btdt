@@ -90,7 +90,7 @@ impl<C: Cache> Pipeline<C> {
     /// Files named `.btdtignore` can be used to exclude files from the cache. The syntax follows
     /// the [`.gitignore` specification](https://git-scm.com/docs/gitignore).
     pub fn store(&mut self, keys: &[&str], source: impl AsRef<Path>) -> IoPathResult<()> {
-        self.store_with_overrides(keys, source, Override::empty())
+        self.store_with_options(keys, source, StoreOptions::default())
     }
 
     /// Stores the files in the cache.
@@ -100,11 +100,11 @@ impl<C: Cache> Pipeline<C> {
     ///
     /// Files named `.btdtignore` can be used to exclude files from the cache. The syntax follows
     /// the [`.gitignore` specification](https://git-scm.com/docs/gitignore).
-    pub fn store_with_overrides(
+    pub fn store_with_options(
         &mut self,
         keys: &[&str],
         source: impl AsRef<Path>,
-        overrides: Override,
+        StoreOptions { overrides }: StoreOptions,
     ) -> IoPathResult<()> {
         let mut writer = CompressingWriter::new(
             self.cache.set(keys, Compression::Uncompressed)?,
@@ -178,6 +178,30 @@ impl<C: Cache> Pipeline<C> {
     /// Consumes the pipeline and returns the cache.
     pub fn into_cache(self) -> C {
         self.cache
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StoreOptions {
+    overrides: Override,
+}
+
+impl StoreOptions {
+    pub fn new() -> Self {
+        StoreOptions {
+            overrides: Override::empty(),
+        }
+    }
+
+    pub fn with_overrides(mut self, overrides: Override) -> Self {
+        self.overrides = overrides;
+        self
+    }
+}
+
+impl Default for StoreOptions {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -425,7 +449,11 @@ subpath/**/ignore
             .build()
             .unwrap();
         pipeline
-            .store_with_overrides(&["cache-key"], &source_path, overrides)
+            .store_with_options(
+                &["cache-key"],
+                &source_path,
+                StoreOptions::new().with_overrides(overrides),
+            )
             .unwrap();
 
         let destination_path = tempdir.path().join("destination-root");
