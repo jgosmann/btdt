@@ -106,6 +106,14 @@ btdt store \
 
 Note that the file with the authentication token must be readable only by the user running `btdt`.
 
+## Using compression
+
+You can use compression to trade off some CPU time (where the CLI is invoked) against network bandwidth and remote storage space. To enable the compression, use the `--compression <algorithm>` flag with the CLI. For example:
+
+```sh
+btdt store --compression brotli ...
+```
+
 ## Cleanup
 
 To prevent a local cache from growing indefinitely, you might want to clean up old cache entries from time to time, for

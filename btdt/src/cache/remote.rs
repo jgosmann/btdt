@@ -1,7 +1,7 @@
 //! Provides a remote cache implementation using HTTP.
 
 use crate::cache::remote::RemoteCacheError::MissingCacheId;
-use crate::cache::{Cache, CacheHit};
+use crate::cache::{Cache, CacheHit, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::util::close::Close;
 pub use crate::util::http;
@@ -140,6 +140,8 @@ impl Cache for RemoteCache {
 
         let mut size_hint = None;
         let mut hit_key = None;
+        let mut content_encoding = None;
+        let mut content_type = None;
         while let Some(header) = response
             .read_next_header()
             .map_err(HttpClientError::into)
@@ -151,10 +153,49 @@ impl Cache for RemoteCache {
             if hit_key.is_none() && header.key().eq_ignore_ascii_case("btdt-cache-key") {
                 hit_key = keys.iter().find(|&&key| key == header.value());
             }
-            if size_hint.is_some() && hit_key.is_some() {
+            if content_encoding.is_none() && header.key().eq_ignore_ascii_case("content-encoding") {
+                content_encoding = Some(header.value().to_ascii_lowercase());
+            }
+            if content_type.is_none() && header.key().eq_ignore_ascii_case("content-type") {
+                content_type = Some(header.value().to_ascii_lowercase());
+            }
+            if size_hint.is_some() && hit_key.is_some() && content_encoding.is_some() {
                 break;
             }
         }
+
+        if let Some(content_encoding) = content_encoding {
+            return Err(IoPathError::new_no_path(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("invalid content encoding: {}", content_encoding),
+            )));
+        }
+
+        let structured_syntax_suffix = content_type
+            .as_ref()
+            .map(|value| {
+                value.strip_prefix("application/x-tar").ok_or_else(|| {
+                    io::Error::new(
+                        ErrorKind::InvalidData,
+                        format!("invalid content type: {}", value),
+                    )
+                })
+            })
+            .transpose()
+            .no_path()?
+            .unwrap_or("");
+        let compression = Compression::try_from(structured_syntax_suffix)
+            .map_err(|_| {
+                io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "invalid content type: application/x-tar{}",
+                        structured_syntax_suffix
+                    ),
+                )
+            })
+            .no_path()?;
+
         let reader = response
             .read_body()
             .map_err(HttpClientError::into)
@@ -171,10 +212,11 @@ impl Cache for RemoteCache {
                 .with_path(url.as_str())?,
             size_hint,
             reader,
+            compression,
         }))
     }
 
-    fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
+    fn set(&self, keys: &[&str], compression: Compression) -> IoPathResult<Self::Writer> {
         let mut url = self.base_url.clone();
         for key in keys {
             url.query_pairs_mut().append_pair("key", key);
@@ -183,6 +225,13 @@ impl Cache for RemoteCache {
         let try_request = || {
             let mut request = self.client.put(&url)?;
             self.add_auth_header(&mut request, Operation::Put, &self.cache_id)?;
+            request.header(
+                "Content-Type",
+                &format!(
+                    "application/x-tar{}",
+                    compression.mime_structured_syntax_suffix()
+                ),
+            )?;
             request.body()
         };
         let request = try_request()
@@ -303,44 +352,52 @@ mod tests {
 
     #[test]
     fn test_get_returns_data_for_cache_hit() -> io::Result<()> {
-        let test_server = TestServer::start(
-            "HTTP/1.1 200 Ok\r\nBtdt-Cache-Key: existent\r\nContent-Length: 8\r\n\r\nHello!\r\n"
-                .into(),
-        )
-        .unwrap();
-        let addr = test_server.addr();
-        let cache = RemoteCache::new(
-            test_server.base_url().join("api/caches/cache-id").unwrap(),
-            HttpClient::default().unwrap(),
-            auth_token(),
-        )
-        .unwrap();
-        let CacheHit {
-            key,
-            size_hint,
-            mut reader,
-        } = cache.get(&["non-existent", "existent"])?.unwrap();
-        assert_eq!(key, "existent");
-        assert_eq!(size_hint, Some(8));
+        for (compression, content_type) in [
+            (Compression::Uncompressed, "application/x-tar"),
+            (Compression::Brotli, "application/x-tar+brotli"),
+        ] {
+            let test_server = TestServer::start(
+                format!("HTTP/1.1 200 Ok\r\nBtdt-Cache-Key: existent\r\nContent-Type: {}\r\nContent-Length: 8\r\n\r\nHello!\r\n",
+                        content_type
+                ),
+            )
+                .unwrap();
+            let addr = test_server.addr();
+            let cache = RemoteCache::new(
+                test_server.base_url().join("api/caches/cache-id").unwrap(),
+                HttpClient::default().unwrap(),
+                auth_token(),
+            )
+            .unwrap();
+            let CacheHit {
+                key,
+                size_hint,
+                mut reader,
+                compression: cached_compression,
+            } = cache.get(&["non-existent", "existent"])?.unwrap();
+            assert_eq!(key, "existent");
+            assert_eq!(size_hint, Some(8));
+            assert_eq!(cached_compression, compression);
 
-        let mut buf = String::new();
-        reader.read_to_string(&mut buf)?;
-        assert_eq!(buf, "Hello!\r\n");
+            let mut buf = String::new();
+            reader.read_to_string(&mut buf)?;
+            assert_eq!(buf, "Hello!\r\n");
 
-        assert_eq!(
-            test_server.request()?,
-            format!(
-                "\
+            assert_eq!(
+                test_server.request()?,
+                format!(
+                    "\
                 GET /api/caches/cache-id?key=non-existent&key=existent HTTP/1.1\r\n\
                 Host: {}\r\n\
                 Connection: close\r\n\
                 User-Agent: btdt/{}\r\n\
                 Authorization: <auth-header-value>\r\n\r\n\
             ",
-                addr.ip(),
-                env!("CARGO_PKG_VERSION")
-            )
-        );
+                    addr.ip(),
+                    env!("CARGO_PKG_VERSION")
+                )
+            );
+        }
 
         Ok(())
     }
@@ -373,35 +430,42 @@ mod tests {
 
     #[test]
     fn test_set_sends_data_to_remote_cache() -> io::Result<()> {
-        let test_server = TestServer::start(EMPTY_RESPONSE.into()).unwrap();
-        let addr = test_server.addr();
-        let cache = RemoteCache::new(
-            test_server.base_url().join("api/caches/cache-id").unwrap(),
-            HttpClient::default().unwrap(),
-            auth_token(),
-        )
-        .unwrap();
-        let mut writer = cache.set(&["key1", "key2"])?;
-
-        writer.write_all(b"Test data")?;
-        writer.close()?;
-
-        assert_eq!(
-            test_server.request()?,
-            format!(
-                "\
-                PUT /api/caches/cache-id?key=key1&key=key2 HTTP/1.1\r\n\
-                Host: {}\r\n\
-                Connection: close\r\n\
-                User-Agent: btdt/{}\r\n\
-                Authorization: <auth-header-value>\r\n\
-                Transfer-Encoding: chunked\r\n\
-                \r\n\
-                Test data",
-                addr.ip(),
-                env!("CARGO_PKG_VERSION")
+        for (compression, content_type) in [
+            (Compression::Uncompressed, "application/x-tar"),
+            (Compression::Brotli, "application/x-tar+brotli"),
+        ] {
+            let test_server = TestServer::start(EMPTY_RESPONSE.into()).unwrap();
+            let addr = test_server.addr();
+            let cache = RemoteCache::new(
+                test_server.base_url().join("api/caches/cache-id").unwrap(),
+                HttpClient::default().unwrap(),
+                auth_token(),
             )
-        );
+            .unwrap();
+
+            let mut writer = cache.set(&["key1", "key2"], compression)?;
+
+            writer.write_all(b"Test data")?;
+            writer.close()?;
+
+            assert_eq!(
+                test_server.request()?,
+                format!(
+                    "\
+                    PUT /api/caches/cache-id?key=key1&key=key2 HTTP/1.1\r\n\
+                    Host: {}\r\n\
+                    Connection: close\r\n\
+                    User-Agent: btdt/{}\r\n\
+                    Authorization: <auth-header-value>\r\n\
+                    Content-Type: {content_type}\r\n\
+                    Transfer-Encoding: chunked\r\n\
+                    \r\n\
+                    Test data",
+                    addr.ip(),
+                    env!("CARGO_PKG_VERSION")
+                )
+            );
+        }
 
         Ok(())
     }

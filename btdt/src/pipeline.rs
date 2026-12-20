@@ -2,13 +2,14 @@
 //! them in TAR format and potentially compressing them.
 
 use crate::cache::Cache;
+use crate::compression::{CompressingWriter, CompressionSettings, DecompressingReader};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::util::close::Close;
 use ignore::overrides::Override;
 use ignore::{Error, WalkBuilder};
 use std::fs::File;
 use std::io;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::Path;
 use tar::{Builder, EntryType, Header};
 
@@ -69,9 +70,12 @@ impl<C: Cache> Pipeline<C> {
         destination: impl AsRef<Path>,
     ) -> IoPathResult<Option<&'a str>> {
         if let Some(cache_hit) = self.cache.get(keys)? {
-            tar::Archive::new(cache_hit.reader)
-                .unpack(destination.as_ref())
-                .with_path(destination.as_ref())?;
+            tar::Archive::new(DecompressingReader::new(
+                cache_hit.reader,
+                cache_hit.compression,
+            ))
+            .unpack(destination.as_ref())
+            .with_path(destination.as_ref())?;
             Ok(Some(cache_hit.key))
         } else {
             Ok(None)
@@ -86,7 +90,7 @@ impl<C: Cache> Pipeline<C> {
     /// Files named `.btdtignore` can be used to exclude files from the cache. The syntax follows
     /// the [`.gitignore` specification](https://git-scm.com/docs/gitignore).
     pub fn store(&mut self, keys: &[&str], source: impl AsRef<Path>) -> IoPathResult<()> {
-        self.store_with_overrides(keys, source, Override::empty())
+        self.store_with_options(keys, source, StoreOptions::default())
     }
 
     /// Stores the files in the cache.
@@ -96,13 +100,17 @@ impl<C: Cache> Pipeline<C> {
     ///
     /// Files named `.btdtignore` can be used to exclude files from the cache. The syntax follows
     /// the [`.gitignore` specification](https://git-scm.com/docs/gitignore).
-    pub fn store_with_overrides(
+    pub fn store_with_options(
         &mut self,
         keys: &[&str],
         source: impl AsRef<Path>,
-        overrides: Override,
+        StoreOptions {
+            overrides,
+            compression,
+        }: StoreOptions,
     ) -> IoPathResult<()> {
-        let mut writer = BufWriter::new(self.cache.set(keys)?);
+        let mut writer =
+            CompressingWriter::new(self.cache.set(keys, (&compression).into())?, compression);
         {
             let mut archive = tar::Builder::new(&mut writer);
             archive.follow_symlinks(false);
@@ -111,7 +119,7 @@ impl<C: Cache> Pipeline<C> {
         }
         writer
             .into_inner()
-            .map_err(|e| e.into())
+            .map_err(|e| e.into_error())
             .and_then(Close::close)
             .with_path(source.as_ref())?;
         Ok(())
@@ -174,9 +182,41 @@ impl<C: Cache> Pipeline<C> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct StoreOptions {
+    overrides: Override,
+    compression: CompressionSettings,
+}
+
+impl StoreOptions {
+    pub fn new() -> Self {
+        StoreOptions {
+            overrides: Override::empty(),
+            compression: CompressionSettings::Uncompressed,
+        }
+    }
+
+    pub fn with_overrides(mut self, overrides: Override) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    pub fn with_compression(mut self, compression: CompressionSettings) -> Self {
+        self.compression = compression;
+        self
+    }
+}
+
+impl Default for StoreOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::Compression;
     use crate::cache::local::LocalCache;
     use crate::storage::in_memory::InMemoryStorage;
     use crate::test_util::fs_spec::{DirSpec, FileSpec, Node};
@@ -417,13 +457,52 @@ subpath/**/ignore
             .build()
             .unwrap();
         pipeline
-            .store_with_overrides(&["cache-key"], &source_path, overrides)
+            .store_with_options(
+                &["cache-key"],
+                &source_path,
+                StoreOptions::new().with_overrides(overrides),
+            )
             .unwrap();
 
         let destination_path = tempdir.path().join("destination-root");
         pipeline.restore(&["cache-key"], &destination_path).unwrap();
 
         assert_eq!(expected.compare_with(&destination_path).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn test_store_with_compression() {
+        let cache = LocalCache::new(InMemoryStorage::new());
+        let mut pipeline = Pipeline::new(cache);
+
+        let spec = DirSpec::create_unix_fixture();
+
+        let tempdir = tempdir().unwrap();
+        let source_path = tempdir.path().join("source-root");
+        spec.create(source_path.as_ref()).unwrap();
+        pipeline
+            .store_with_options(
+                &["cache-key"],
+                &source_path,
+                StoreOptions::new()
+                    .with_compression(CompressionSettings::Brotli { q: 11, lgwin: 22 }),
+            )
+            .unwrap();
+
+        let destination_path = tempdir.path().join("destination-root");
+        pipeline.restore(&["cache-key"], &destination_path).unwrap();
+
+        assert_eq!(spec.compare_with(&destination_path).unwrap(), vec![]);
+
+        assert_eq!(
+            pipeline
+                .into_cache()
+                .get(&["cache-key"])
+                .unwrap()
+                .unwrap()
+                .compression,
+            Compression::Brotli
+        );
     }
 
     #[test]

@@ -2,16 +2,17 @@ use crate::app::get_from_cache::GetFromCacheResponse;
 use biscuit_auth::builder_ext::AuthorizerExt;
 use biscuit_auth::macros::authorizer;
 use biscuit_auth::{Biscuit, KeyPair};
-use btdt::cache::Cache;
 use btdt::cache::cache_dispatcher::CacheDispatcher;
+use btdt::cache::{Cache, Compression};
 use btdt::util::close::Close;
-use poem::Body;
 use poem::http::StatusCode;
+use poem::{Body, FromRequest, RequestBody};
 use poem_openapi::auth::Bearer;
 use poem_openapi::param::{Path, Query};
 use poem_openapi::payload::{PlainText, Response};
 use poem_openapi::{OpenApi, OpenApiService, SecurityScheme};
 use std::collections::HashMap;
+use std::future::ready;
 use tokio::task::spawn_blocking;
 use tokio_util::io::SyncIoBridge;
 
@@ -88,6 +89,46 @@ impl BiscuitBearerAuth {
     }
 }
 
+struct CompressionHeader(Compression);
+
+impl FromRequest<'_> for CompressionHeader {
+    fn from_request(
+        req: &poem::Request,
+        _: &mut RequestBody,
+    ) -> impl Future<Output = Result<Self, poem::Error>> + Send {
+        ready(
+            req.content_type()
+                .map(|content_type| {
+                    content_type
+                        .strip_prefix("application/x-tar")
+                        .ok_or_else(|| {
+                            poem::Error::from_string(
+                                "Invalid content type, expected application/x-tar",
+                                StatusCode::BAD_REQUEST,
+                            )
+                        })
+                })
+                .unwrap_or(Ok(""))
+                .and_then(|suffix| {
+                    Compression::try_from(suffix)
+                        .map_err(|err| {
+                            poem::Error::from_string(
+                                format!("Invalid content type suffix: {err}"),
+                                StatusCode::BAD_REQUEST,
+                            )
+                        })
+                        .map(CompressionHeader)
+                }),
+        )
+    }
+}
+
+impl From<CompressionHeader> for Compression {
+    fn from(header: CompressionHeader) -> Self {
+        header.0
+    }
+}
+
 #[OpenApi]
 impl Api {
     /// Health check endpoint
@@ -130,12 +171,16 @@ impl Api {
         key: Query<Vec<String>>,
         body: Body,
         auth: BiscuitBearerAuth,
+        compression: CompressionHeader,
     ) -> Result<Response<()>, poem::Error> {
         auth.authorize(Operation::PutIntoCache, &cache_id, &self.auth_key_pair)?;
         Ok(match self.caches.get(&cache_id.0) {
             Some(cache) => {
                 let mut writer = cache
-                    .set(&key.0.iter().map(String::as_ref).collect::<Vec<_>>())
+                    .set(
+                        &key.0.iter().map(String::as_ref).collect::<Vec<_>>(),
+                        compression.into(),
+                    )
                     .map_err(poem::error::InternalServerError)?;
                 let mut sync_reader = SyncIoBridge::new(body.into_async_read());
                 spawn_blocking(move || {
@@ -339,39 +384,48 @@ mod tests {
 
     #[tokio::test]
     async fn roundtrip_caches_endpoint() {
-        let fixture = TestFixture::default();
-        let put_resp = fixture
-            .client
-            .put("/caches/test-cache")
-            .query("key", &"test-key-0")
-            .query("key", &"test-key-1")
-            .typed_header(fixture.auth_token.to_header())
-            .body("test-value")
-            .send()
-            .await;
-        put_resp.assert_status(StatusCode::NO_CONTENT);
+        for compression in [Compression::Uncompressed, Compression::Brotli] {
+            let content_type = format!(
+                "application/x-tar{}",
+                compression.mime_structured_syntax_suffix()
+            );
+            let fixture = TestFixture::default();
+            let put_resp = fixture
+                .client
+                .put("/caches/test-cache")
+                .query("key", &"test-key-0")
+                .query("key", &"test-key-1")
+                .typed_header(fixture.auth_token.to_header())
+                .header("Content-Type", &content_type)
+                .body("test-value")
+                .send()
+                .await;
+            put_resp.assert_status(StatusCode::NO_CONTENT);
 
-        let get_resp = fixture
-            .client
-            .get("/caches/test-cache")
-            .query("key", &"test-key")
-            .query("key", &"test-key-0")
-            .typed_header(fixture.auth_token.to_header())
-            .send()
-            .await;
-        get_resp.assert_status(StatusCode::OK);
-        get_resp.assert_text("test-value").await;
+            let get_resp = fixture
+                .client
+                .get("/caches/test-cache")
+                .query("key", &"test-key")
+                .query("key", &"test-key-0")
+                .typed_header(fixture.auth_token.to_header())
+                .send()
+                .await;
+            get_resp.assert_status(StatusCode::OK);
+            get_resp.assert_header("Content-Type", &content_type);
+            get_resp.assert_text("test-value").await;
 
-        let get_resp = fixture
-            .client
-            .get("/caches/test-cache")
-            .query("key", &"test-key")
-            .query("key", &"test-key-1")
-            .typed_header(fixture.auth_token.to_header())
-            .send()
-            .await;
-        get_resp.assert_status(StatusCode::OK);
-        get_resp.assert_text("test-value").await;
+            let get_resp = fixture
+                .client
+                .get("/caches/test-cache")
+                .query("key", &"test-key")
+                .query("key", &"test-key-1")
+                .typed_header(fixture.auth_token.to_header())
+                .send()
+                .await;
+            get_resp.assert_status(StatusCode::OK);
+            get_resp.assert_header("Content-Type", &content_type);
+            get_resp.assert_text("test-value").await;
+        }
     }
 
     #[test]

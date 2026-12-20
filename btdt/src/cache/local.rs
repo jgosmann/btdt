@@ -2,14 +2,14 @@
 
 use super::blob_id::{BlobId, BlobIdFactory, RngBytes, ThreadRng};
 use super::meta::{META_MAX_SIZE, Meta};
-use super::{Cache, CacheHit};
+use super::{Cache, CacheHit, Compression};
 use crate::error::{IoPathError, IoPathResult, WithPath};
 use crate::storage::{EntryType, Storage};
 use crate::util::clock::{Clock, SystemClock};
 use crate::util::close::Close;
 use crate::util::encoding::ICASE_NOPAD_ALPHANUMERIC_ENCODING;
 use chrono::{DateTime, TimeDelta, Utc};
-use rkyv::util::AlignedVec;
+use rkyv::util::Align;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io;
@@ -20,8 +20,6 @@ use std::pin::Pin;
 /// A blob is written before the meta files referencing it. Unreferenced blobs younger than this
 /// are kept because their meta files might still be in the process of being written.
 const UNREFERENCED_BLOB_GRACE_PERIOD: TimeDelta = TimeDelta::hours(1);
-
-type StoredMeta = Pin<Box<Meta<[u8; META_MAX_SIZE]>>>;
 
 /// A local cache that stores data in a storage backend.
 ///
@@ -39,10 +37,10 @@ type StoredMeta = Pin<Box<Meta<[u8; META_MAX_SIZE]>>>;
 /// use btdt::util::close::Close;
 ///
 /// # fn main() -> io::Result<()> {
-/// use btdt::cache::Cache;
+/// use btdt::cache::{Cache, Compression};
 /// use btdt::error::WithPath;
 /// let mut cache = LocalCache::new(InMemoryStorage::new());
-/// let mut writer = cache.set(&["cache-key"])?;
+/// let mut writer = cache.set(&["cache-key"], Compression::Uncompressed)?;
 /// writer.write_all(b"Hello, world!")?;
 /// writer.close()?;
 /// let mut buf = String::new();
@@ -108,7 +106,7 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
 
 impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
     type Reader = S::Reader;
-    type Writer = CacheWriter<S, AlignedVec>;
+    type Writer = CacheWriter<S>;
 
     fn get<'a>(&self, keys: &[&'a str]) -> IoPathResult<Option<CacheHit<'a, Self::Reader>>> {
         for key in keys {
@@ -129,15 +127,16 @@ impl<S: Storage, C: Clock, R: RngBytes> Cache for LocalCache<S, C, R> {
                     key,
                     reader: file_handle.reader,
                     size_hint: Some(file_handle.size_hint),
+                    compression: meta.compression(),
                 }));
             }
         }
         Ok(None)
     }
 
-    fn set(&self, keys: &[&str]) -> IoPathResult<Self::Writer> {
+    fn set(&self, keys: &[&str], compression: Compression) -> IoPathResult<Self::Writer> {
         let blob_id = self.blob_id_factory.new_id();
-        let meta = Meta::new(blob_id, self.clock.now());
+        let meta = Meta::new(blob_id, self.clock.now(), compression);
         let blob_path = Self::blob_path(&blob_id);
         let blob_writer = self.storage.put(&blob_path)?;
         let meta_writers = keys
@@ -235,15 +234,22 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         Ok(())
     }
 
-    fn read_meta(&self, path: &str) -> IoPathResult<Option<StoredMeta>> {
-        let Some(mut file_handle) = ignore_not_found(self.storage.get(path))? else {
+    fn read_meta(&self, path: &str) -> IoPathResult<Option<LoadedMeta>> {
+        let Some(file_handle) = ignore_not_found(self.storage.get(path))? else {
             return Ok(None);
         };
-        let mut meta_data = [0u8; META_MAX_SIZE];
-        file_handle
-            .reader
-            .read_exact(meta_data.as_mut())
-            .no_path()?;
+
+        let mut reader = file_handle.reader;
+        let mut meta_data = Align([0u8; META_MAX_SIZE]);
+        let mut bytes_read = 0;
+        while bytes_read < meta_data.len() {
+            let n = reader.read(&mut meta_data[bytes_read..]).no_path()?;
+            bytes_read += n;
+            if n == 0 {
+                break;
+            }
+        }
+
         Meta::from_bytes(meta_data).map(Some).map_err(|err| {
             IoPathError::new_no_path(io::Error::new(ErrorKind::InvalidData, format!("{err:?}")))
         })
@@ -287,6 +293,8 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
     }
 }
 
+type LoadedMeta = Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>;
+
 struct SubdirFile {
     path: String,
     subdir: String,
@@ -303,14 +311,18 @@ fn ignore_not_found<T>(result: IoPathResult<T>) -> IoPathResult<Option<T>> {
 }
 
 /// A writer for a cache entry.
-pub struct CacheWriter<S: Storage, M: AsRef<[u8]>> {
+pub struct CacheWriter<S: Storage> {
     blob_writer: S::Writer,
     meta_writers: Vec<S::Writer>,
-    meta: Pin<Box<Meta<M>>>,
+    meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>,
 }
 
-impl<S: Storage, M: AsRef<[u8]>> CacheWriter<S, M> {
-    fn new(blob_writer: S::Writer, meta_writers: Vec<S::Writer>, meta: Pin<Box<Meta<M>>>) -> Self {
+impl<S: Storage> CacheWriter<S> {
+    fn new(
+        blob_writer: S::Writer,
+        meta_writers: Vec<S::Writer>,
+        meta: Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>,
+    ) -> Self {
         CacheWriter {
             blob_writer,
             meta_writers,
@@ -319,7 +331,7 @@ impl<S: Storage, M: AsRef<[u8]>> CacheWriter<S, M> {
     }
 }
 
-impl<S: Storage, M: AsRef<[u8]>> Write for CacheWriter<S, M> {
+impl<S: Storage> Write for CacheWriter<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.blob_writer.write(buf)
     }
@@ -329,7 +341,7 @@ impl<S: Storage, M: AsRef<[u8]>> Write for CacheWriter<S, M> {
     }
 }
 
-impl<S: Storage, M: AsRef<[u8]>> Close for CacheWriter<S, M> {
+impl<S: Storage> Close for CacheWriter<S> {
     fn close(self) -> io::Result<()> {
         self.blob_writer.close()?;
         for mut writer in self.meta_writers {
@@ -361,6 +373,40 @@ mod tests {
         let mut cache = LocalCache::new(storage);
         cache_entry_with_content(&mut cache, &["key"], "Hello, world!").unwrap();
         assert_cache_entry_with_content(&cache, &["key"], "key", "Hello, world!");
+    }
+
+    #[test]
+    fn test_roundtrip_compression_info() {
+        let storage = InMemoryStorage::new();
+        let cache = LocalCache::new(storage);
+
+        cache
+            .set(&["uncompressed"], Compression::Uncompressed)
+            .unwrap()
+            .close()
+            .unwrap();
+        cache
+            .set(&["compressed"], Compression::Brotli)
+            .unwrap()
+            .close()
+            .unwrap();
+
+        assert_eq!(
+            cache
+                .get(&["uncompressed"])
+                .expect("IO failure getting cache entry")
+                .expect("cache entry not found")
+                .compression,
+            Compression::Uncompressed
+        );
+        assert_eq!(
+            cache
+                .get(&["compressed"])
+                .expect("IO failure getting cache entry")
+                .expect("cache entry not found")
+                .compression,
+            Compression::Brotli
+        );
     }
 
     #[test]
@@ -408,9 +454,9 @@ mod tests {
         let mut meta_reader = storage
             .get(&LocalCache::<InMemoryStorage>::meta_path("key"))
             .unwrap();
-        let mut buf = Vec::with_capacity(META_MAX_SIZE);
-        meta_reader.reader.read_to_end(&mut buf).unwrap();
-        let meta = Meta::from_bytes(&mut buf).unwrap();
+        let mut buf = Align([0u8; META_MAX_SIZE]);
+        meta_reader.reader.read_exact(buf.as_mut()).unwrap();
+        let meta = Meta::from_bytes(buf).unwrap();
         assert_eq!(meta.deref().latest_access().unwrap(), clock.now());
     }
 
@@ -615,7 +661,7 @@ mod tests {
         keys: &[&str],
         content: &str,
     ) -> IoPathResult<()> {
-        let mut writer = cache.set(keys)?;
+        let mut writer = cache.set(keys, Compression::Uncompressed)?;
         let pseudo_path = keys.join(", ");
         writer
             .write_all(content.as_bytes())
@@ -633,6 +679,7 @@ mod tests {
             key,
             mut reader,
             size_hint,
+            compression,
         } = cache
             .get(keys)
             .expect("IO failure getting cache entry")
@@ -648,6 +695,7 @@ mod tests {
             .expect("failed to read cache entry");
         assert_eq!(buf, content, "cache entry content mismatch");
         assert_eq!(size_hint, Some(content.len() as u64));
+        assert_eq!(compression, Compression::Uncompressed);
     }
 
     fn assert_no_cache_entry<C: Cache>(cache: &C, keys: &[&str]) {
