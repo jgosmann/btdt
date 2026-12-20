@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-186f4c2f.js";
+            window.path_to_searchindex_js = "searchindex-1dcbb7d4.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-89348b07.js"></script>
@@ -260,6 +260,10 @@ btdt store \
   node_modules
 </code></pre>
 <p>Note that the file with the authentication token must be readable only by the user running <code>btdt</code>.</p>
+<h2 id="using-compression"><a class="header" href="#using-compression">Using compression</a></h2>
+<p>You can use compression to trade off some CPU time (where the CLI is invoked) against network bandwidth and remote storage space. To enable the compression, use the <code>--compression &lt;algorithm&gt;</code> flag with the CLI. For example:</p>
+<pre><code class="language-sh">btdt store --compression brotli ...
+</code></pre>
 <h2 id="cleanup"><a class="header" href="#cleanup">Cleanup</a></h2>
 <p>To prevent a local cache from growing indefinitely, you might want to clean up old cache entries from time to time, for
 example to only keep cache entries accessed within the last seven days and limit the cache size to at most 10 GiB:</p>

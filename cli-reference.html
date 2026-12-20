@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-186f4c2f.js";
+            window.path_to_searchindex_js = "searchindex-1dcbb7d4.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-89348b07.js"></script>
@@ -249,6 +249,19 @@ the <a href="https://git-scm.com/docs/gitignore"><code>.gitignore</code> specifi
 </blockquote>
 <h3 id="-c-cache---cache-cache-2"><a class="header" href="#-c-cache---cache-cache-2"><code>-c &lt;CACHE&gt;</code>, <code>--cache &lt;CACHE&gt;</code></a></h3>
 <p>Path to the cache (local directory or remote cache URL).</p>
+<h3 id="--compression-algorithm"><a class="header" href="#--compression-algorithm"><code>--compression &lt;algorithm&gt;</code></a></h3>
+<p>Compression algorithm to use. A comma-separated list of parameter assignments can be added, where each parameter assignment is of the form <code>parameter=value</code>.</p>
+<p>Supported algorithms:</p>
+<ul>
+<li><code>none</code>, <code>uncompressed</code>: do not use compression,</li>
+<li><code>brotli</code> with parameters <code>q</code> and <code>lgwin</code>.</li>
+</ul>
+<p>Examples:</p>
+<pre><code>--compression none
+--compression brotli
+--compression brotli,q=11
+--compression brotli,q=11,lgwin=22
+</code></pre>
 <h3 id="-k-keys---keys-keys-1"><a class="header" href="#-k-keys---keys-keys-1"><code>-k &lt;KEYS&gt;</code>, <code>--keys &lt;KEYS&gt;</code></a></h3>
 <p>Comma-separated list of cache keys to store the cached data under.
 This argument may also be repeated to specify multiple keys.</p>
