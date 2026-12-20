@@ -112,6 +112,24 @@ Path to a file containing the authentication token for accessing a remote cache.
 
 Path to the cache (local directory or remote cache URL).
 
+### `--compression <algorithm>`
+
+Compression algorithm to use. A comma-separated list of parameter assignments can be added, where each parameter assignment is of the form `parameter=value`.
+
+Supported algorithms:
+
+- `none`, `uncompressed`: do not use compression,
+- `brotli` with parameters `q` and `lgwin`.
+
+Examples:
+
+```
+--compression none
+--compression brotli
+--compression brotli,q=11
+--compression brotli,q=11,lgwin=22
+```
+
 ### `-k <KEYS>`, `--keys <KEYS>`
 
 Comma-separated list of cache keys to store the cached data under.
