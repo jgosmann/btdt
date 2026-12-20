@@ -109,7 +109,7 @@ impl Error for CompressionSettingsParseError {}
 
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
-    Brotli(CompressorWriter<W>),
+    Brotli(Box<CompressorWriter<W>>),
 }
 
 impl<W: Write> CompressingWriter<W> {
@@ -118,9 +118,9 @@ impl<W: Write> CompressingWriter<W> {
             CompressionSettings::Uncompressed => {
                 CompressingWriter::Uncompressed(BufWriter::new(inner))
             }
-            CompressionSettings::Brotli { q, lgwin } => {
-                CompressingWriter::Brotli(CompressorWriter::new(inner, 256 * 1024, q, lgwin))
-            }
+            CompressionSettings::Brotli { q, lgwin } => CompressingWriter::Brotli(Box::new(
+                CompressorWriter::new(inner, 256 * 1024, q, lgwin),
+            )),
         }
     }
 
@@ -153,7 +153,7 @@ impl<W: Write> Write for CompressingWriter<W> {
 
 pub enum DecompressingReader<R: Read> {
     Uncompressed(R),
-    Brotli(brotli::Decompressor<R>),
+    Brotli(Box<brotli::Decompressor<R>>),
 }
 
 impl<R: Read> DecompressingReader<R> {
@@ -161,7 +161,7 @@ impl<R: Read> DecompressingReader<R> {
         match compression {
             Compression::Uncompressed => DecompressingReader::Uncompressed(inner),
             Compression::Brotli => {
-                DecompressingReader::Brotli(brotli::Decompressor::new(inner, 256 * 1024))
+                DecompressingReader::Brotli(Box::new(brotli::Decompressor::new(inner, 256 * 1024)))
             }
         }
     }
