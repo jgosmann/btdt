@@ -1,8 +1,12 @@
 use crate::cache::Compression;
 use brotli::CompressorWriter;
+use std::collections::HashMap;
+use std::error::Error;
+use std::fmt::{Display, Formatter};
 use std::io::{BufWriter, Read, Write};
+use std::str::FromStr;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub enum CompressionSettings {
     Uncompressed,
     Brotli { q: u32, lgwin: u32 },
@@ -16,6 +20,92 @@ impl From<&CompressionSettings> for Compression {
         }
     }
 }
+
+impl FromStr for CompressionSettings {
+    type Err = CompressionSettingsParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let mut parts = value.split(',');
+        let compression = parts.next().unwrap();
+        let mut parameters: HashMap<&str, &str> = parts
+            .map(|part| {
+                part.split_once('=').ok_or_else(|| {
+                    CompressionSettingsParseError::InvalidParameterSyntax(part.to_string())
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let result = match compression {
+            "none" | "uncompressed" => Ok(CompressionSettings::Uncompressed),
+            "brotli" => {
+                let q = pop_param(&mut parameters, "q")?.unwrap_or(11);
+                let lgwin = pop_param(&mut parameters, "lgwin")?.unwrap_or(22);
+                Ok(CompressionSettings::Brotli { q, lgwin })
+            }
+            value => Err(CompressionSettingsParseError::UnsupportedCompression(
+                value.to_string(),
+            )),
+        };
+        if let Some(unconsumed) = parameters.keys().next() {
+            return Err(CompressionSettingsParseError::UnknownParameter(
+                unconsumed.to_string(),
+            ));
+        }
+        result
+    }
+}
+
+fn pop_param<T>(
+    parameters: &mut HashMap<&str, &str>,
+    key: &str,
+) -> Result<Option<T>, CompressionSettingsParseError>
+where
+    T: FromStr,
+    T::Err: Error + Send + Sync + 'static,
+{
+    let parsed_param = parameters
+        .get(key)
+        .map(|p| {
+            str::parse::<T>(p).map_err(|err| CompressionSettingsParseError::InvalidParameterValue {
+                key: key.to_string(),
+                err: Box::new(err),
+            })
+        })
+        .transpose();
+    parameters.remove(key);
+    parsed_param
+}
+
+#[derive(Debug)]
+pub enum CompressionSettingsParseError {
+    UnsupportedCompression(String),
+    InvalidParameterSyntax(String),
+    InvalidParameterValue {
+        key: String,
+        err: Box<dyn Error + Send + Sync + 'static>,
+    },
+    UnknownParameter(String),
+}
+
+impl Display for CompressionSettingsParseError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompressionSettingsParseError::UnsupportedCompression(z) => {
+                f.write_fmt(format_args!("unsupported compression format: {}", z))
+            }
+            CompressionSettingsParseError::InvalidParameterSyntax(z) => {
+                f.write_fmt(format_args!("invalid parameter: {}", z))
+            }
+            CompressionSettingsParseError::InvalidParameterValue { key, err } => f.write_fmt(
+                format_args!("invalid parameter value for '{}': {}", key, err),
+            ),
+            CompressionSettingsParseError::UnknownParameter(z) => {
+                f.write_fmt(format_args!("unknown parameter: {}", z))
+            }
+        }
+    }
+}
+
+impl Error for CompressionSettingsParseError {}
 
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
@@ -126,8 +216,54 @@ impl<W: std::fmt::Debug> std::error::Error for IntoInnerError<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compression::CompressionSettingsParseError::{
+        InvalidParameterSyntax, InvalidParameterValue, UnsupportedCompression,
+    };
+    use CompressionSettingsParseError::UnknownParameter;
     use std::io::Read;
     use std::io::Write;
+
+    #[test]
+    fn test_parse_compression_settings() {
+        assert!(matches!(
+            CompressionSettings::from_str("none"),
+            Ok(CompressionSettings::Uncompressed)
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("uncompressed"),
+            Ok(CompressionSettings::Uncompressed)
+        ));
+
+        assert!(matches!(
+            CompressionSettings::from_str("brotli"),
+            Ok(CompressionSettings::Brotli { .. })
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("brotli,q=6"),
+            Ok(CompressionSettings::Brotli { q: 6, .. })
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("brotli,lgwin=10"),
+            Ok(CompressionSettings::Brotli { lgwin: 10, .. })
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("brotli,q=6,lgwin=10"),
+            Ok(CompressionSettings::Brotli { q: 6, lgwin: 10 })
+        ));
+
+        assert!(
+            matches!(CompressionSettings::from_str("unsupported"), Err(UnsupportedCompression(z)) if z == "unsupported")
+        );
+        assert!(
+            matches!(CompressionSettings::from_str("brotli,invalid-syntax"), Err(InvalidParameterSyntax(v)) if v == "invalid-syntax")
+        );
+        assert!(
+            matches!(CompressionSettings::from_str("brotli,q=invalid"), Err(InvalidParameterValue { key, .. }) if key == "q")
+        );
+        assert!(
+            matches!(CompressionSettings::from_str("brotli,invalid=123"), Err(UnknownParameter(p)) if p == "invalid")
+        );
+    }
 
     #[test]
     fn test_uncompressed_roundtrip() {
