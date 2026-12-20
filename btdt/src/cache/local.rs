@@ -234,10 +234,7 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         Ok(())
     }
 
-    fn read_meta(
-        &self,
-        path: &str,
-    ) -> IoPathResult<Option<Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>>> {
+    fn read_meta(&self, path: &str) -> IoPathResult<Option<LoadedMeta>> {
         let Some(file_handle) = ignore_not_found(self.storage.get(path))? else {
             return Ok(None);
         };
@@ -295,6 +292,8 @@ impl<S: Storage, C: Clock, R: RngBytes> LocalCache<S, C, R> {
         }))
     }
 }
+
+type LoadedMeta = Pin<Box<Meta<Align<[u8; META_MAX_SIZE]>>>>;
 
 struct SubdirFile {
     path: String,
