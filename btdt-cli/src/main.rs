@@ -7,6 +7,7 @@ use btdt::cache::cache_dispatcher::CacheDispatcher;
 use btdt::cache::local::LocalCache;
 use btdt::cache::remote::RemoteCache;
 use btdt::cache::remote::http::HttpClient;
+use btdt::compression::CompressionSettings;
 use btdt::pipeline::{Pipeline, StoreOptions};
 use btdt::storage::filesystem::FilesystemStorage;
 use btdt::util::humanbytes;
@@ -113,6 +114,19 @@ enum Commands {
         /// with `--exclude !dir/subpath`.
         #[arg(long)]
         exclude: Vec<String>,
+
+        /// Compression algorithm to use for the cached archive.
+        ///
+        /// The format is the name of the compression algorithm, optionally followed by a
+        /// comma-separated list of parameter assignments. Each parameter assignment is of the form
+        /// `key=value`. Examples: `uncompressed`, `brotli`, `brotli,q=11,lgwin=22`.
+        ///
+        /// Supported compression algorithms:
+        ///
+        /// - `none` or `uncompressed`: do not compress,
+        /// - `brotli` with parameters `q` and `lgwin`.
+        #[arg(long, default_value = "none")]
+        compression: CompressionSettings,
     },
 }
 
@@ -237,6 +251,7 @@ fn main() -> Result<ExitCode, anyhow::Error> {
             entries_ref,
             source_dir,
             exclude,
+            compression,
         } => {
             let mut override_builder = OverrideBuilder::new(&source_dir);
             for exclude_glob in exclude {
@@ -256,11 +271,13 @@ fn main() -> Result<ExitCode, anyhow::Error> {
                 .store_with_options(
                     &entries_ref.keys(),
                     &source_dir,
-                    StoreOptions::new().with_overrides(
-                        override_builder
-                            .build()
-                            .with_context(|| "Invalid exclude globs")?,
-                    ),
+                    StoreOptions::new()
+                        .with_overrides(
+                            override_builder
+                                .build()
+                                .with_context(|| "Invalid exclude globs")?,
+                        )
+                        .with_compression(compression),
                 )
                 .with_context(|| format!("Could not cache: {}", source_dir.display()))?;
         }
