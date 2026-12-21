@@ -1,4 +1,4 @@
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use btdt_server_lib::test_server::BtdtTestServer;
 use reqwest::StatusCode;
 use serial_test::serial;
@@ -79,5 +79,5 @@ fn test_creates_private_key_file_with_strict_permissions_if_missing() {
     let mut key_pem = Zeroizing::new(String::new());
     let mut keyfile = File::open(&private_key_path).unwrap();
     keyfile.read_to_string(&mut key_pem).unwrap();
-    assert!(KeyPair::from_private_key_pem(&key_pem).is_ok());
+    assert!(PrivateKey::from_private_key_pem(&key_pem).is_ok());
 }

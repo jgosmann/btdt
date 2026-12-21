@@ -1,7 +1,7 @@
 use crate::app::Options;
 use crate::config::{BtdtServerConfig, CleanupConfig};
 use crate::storage::StorageHandle;
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use btdt::cache::cache_dispatcher::CacheDispatcher;
 use btdt::error::IoPathResult;
 use btdt::util::http::{HttpClient, Url};
@@ -150,7 +150,7 @@ impl<E: Endpoint> Endpoint for ErrorLogMiddlewareImpl<E> {
     }
 }
 
-fn load_or_create_auth_keys(private_key_path: &str) -> Result<KeyPair, Box<dyn Error>> {
+fn load_or_create_auth_keys(private_key_path: &str) -> Result<PrivateKey, Box<dyn Error>> {
     let humanize_auth_key_error = |err| format!("BTDT_AUTH_PRIVATE_KEY={private_key_path}: {err}");
     if !fs::exists(private_key_path).map_err(humanize_auth_key_error)? {
         let mut keyfile = OpenOptions::new()
@@ -159,9 +159,9 @@ fn load_or_create_auth_keys(private_key_path: &str) -> Result<KeyPair, Box<dyn E
             .write(true)
             .open(private_key_path)
             .map_err(humanize_auth_key_error)?;
-        let key_pair = KeyPair::new();
-        keyfile.write_all(key_pair.to_private_key_pem().unwrap().as_bytes())?;
-        Ok(key_pair)
+        let private_key = PrivateKey::new();
+        keyfile.write_all(private_key.to_private_key_pem().unwrap().as_bytes())?;
+        Ok(private_key)
     } else {
         let auth_private_key_meta =
             fs::metadata(private_key_path).map_err(humanize_auth_key_error)?;
@@ -173,7 +173,7 @@ fn load_or_create_auth_keys(private_key_path: &str) -> Result<KeyPair, Box<dyn E
         keyfile
             .read_to_string(&mut key_pem)
             .map_err(humanize_auth_key_error)?;
-        Ok(KeyPair::from_private_key_pem(key_pem.trim())?)
+        Ok(PrivateKey::from_private_key_pem(key_pem.trim())?)
     }
 }
 

@@ -1,5 +1,5 @@
 use biscuit_auth::macros::biscuit;
-use biscuit_auth::{KeyPair, UnverifiedBiscuit};
+use biscuit_auth::{PrivateKey, UnverifiedBiscuit};
 use btdt::cache::remote::RemoteCache;
 use btdt::cache::remote::http::HttpClient;
 use btdt::pipeline::Pipeline;
@@ -31,7 +31,7 @@ impl BtdtTestServerWithAuthorizedClient {
     fn new(mut env: BTreeMap<String, String>) -> Self {
         let key_dir = tempdir().unwrap();
         let key_path = key_dir.path().join("private_key.pem");
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
         let mut keyfile = OpenOptions::new()
             .mode(0o600)
             .create_new(true)
@@ -39,10 +39,10 @@ impl BtdtTestServerWithAuthorizedClient {
             .open(&key_path)
             .unwrap();
         keyfile
-            .write_all(key_pair.to_private_key_pem().unwrap().as_bytes())
+            .write_all(private_key.to_private_key_pem().unwrap().as_bytes())
             .unwrap();
         let token =
-            UnverifiedBiscuit::from(&biscuit!("").build(&key_pair).unwrap().to_vec().unwrap())
+            UnverifiedBiscuit::from(&biscuit!("").build(&private_key).unwrap().to_vec().unwrap())
                 .unwrap();
 
         env.insert(

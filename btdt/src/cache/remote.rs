@@ -292,7 +292,7 @@ impl RemoteCache {
 mod tests {
     use super::http::tests::{EMPTY_RESPONSE, TestServer};
     use super::*;
-    use biscuit_auth::KeyPair;
+    use biscuit_auth::PrivateKey;
     use biscuit_auth::macros::biscuit;
     use std::io;
     use std::io::Read;
@@ -300,7 +300,7 @@ mod tests {
     fn auth_token() -> UnverifiedBiscuit {
         UnverifiedBiscuit::from(
             &biscuit!("")
-                .build(&KeyPair::new())
+                .build(&PrivateKey::new())
                 .unwrap()
                 .to_vec()
                 .unwrap(),

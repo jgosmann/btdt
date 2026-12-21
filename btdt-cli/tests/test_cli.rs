@@ -1,5 +1,5 @@
 use crate::cache_fixture::CacheFixture;
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use biscuit_auth::macros::biscuit;
 use btdt::test_util::fs_spec::{DirSpec, FileSpec, Node};
 use btdt_server_lib::test_server::{BtdtTestServer, CERTIFICATE_PEM, CERTIFICATE_PKCS12};
@@ -238,7 +238,7 @@ impl Default for AuthData {
     fn default() -> Self {
         let key_dir = tempdir().unwrap();
         let key_path = key_dir.path().join("private_key.pem");
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
         let mut keyfile = OpenOptions::new()
             .mode(0o600)
             .create_new(true)
@@ -246,10 +246,10 @@ impl Default for AuthData {
             .open(&key_path)
             .unwrap();
         keyfile
-            .write_all(key_pair.to_private_key_pem().unwrap().as_bytes())
+            .write_all(private_key.to_private_key_pem().unwrap().as_bytes())
             .unwrap();
 
-        let token = biscuit!("").build(&key_pair).unwrap();
+        let token = biscuit!("").build(&private_key).unwrap();
         let token_path = key_dir.path().join("token-file");
         let mut token_file = OpenOptions::new()
             .mode(0o600)

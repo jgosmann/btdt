@@ -654,6 +654,7 @@ impl Read for HttpResponse<ReadResponseBody> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use rustls::crypto::CryptoProvider;
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned, crypto};
@@ -690,13 +691,19 @@ pub mod tests {
         pub fn start_with_tls(response: String) -> io::Result<Self> {
             crypto::aws_lc_rs::default_provider()
                 .install_default()
-                .unwrap();
+                .unwrap(); // FIXME this should happen in application, not library code
             let cert = CertificateDer::from_pem_slice(CERTIFICATE_PEM).unwrap();
             let private_key = PrivateKeyDer::from_pem_slice(CERTIFICATE_PRIVATE_KEY).unwrap();
-            let server_conf = ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(vec![cert], private_key)
-                .unwrap();
+            let server_conf = ServerConfig::builder_with_provider(
+                CryptoProvider::get_default()
+                    .ok_or_else(|| io::Error::other("no crypto provider installed"))?
+                    .clone(),
+            )
+            .with_safe_default_protocol_versions()
+            .map_err(|err| io::Error::other(err))?
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], private_key)
+            .unwrap();
 
             let listener = TcpListener::bind("127.0.0.1:0")?;
             let addr = listener.local_addr()?;

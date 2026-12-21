@@ -25,7 +25,7 @@ clap = { version = "4.5.27", features = ["derive", "unstable-markdown"] }
 humantime = "2.1.0"
 chrono = "0.4.39"
 url = "2.5.7"
-biscuit-auth = "6.0.0"
+biscuit-auth = "7.0.0"
 ignore = "0.4.25"
 
 [dev-dependencies]

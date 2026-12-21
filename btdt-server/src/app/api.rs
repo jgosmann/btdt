@@ -1,7 +1,7 @@
 use crate::app::get_from_cache::GetFromCacheResponse;
 use biscuit_auth::builder_ext::AuthorizerExt;
 use biscuit_auth::macros::authorizer;
-use biscuit_auth::{Biscuit, KeyPair};
+use biscuit_auth::{Biscuit, PrivateKey};
 use btdt::cache::cache_dispatcher::CacheDispatcher;
 use btdt::cache::{Cache, Compression};
 use btdt::util::close::Close;
@@ -18,17 +18,17 @@ use tokio_util::io::SyncIoBridge;
 
 pub struct Api {
     caches: HashMap<String, CacheDispatcher>,
-    auth_key_pair: KeyPair,
+    private_key: PrivateKey,
 }
 
 pub fn create_openapi_service(
     caches: HashMap<String, CacheDispatcher>,
-    auth_key_pair: KeyPair,
+    private_key: PrivateKey,
 ) -> OpenApiService<Api, ()> {
     OpenApiService::new(
         Api {
             caches,
-            auth_key_pair,
+            private_key,
         },
         "btdt server API",
         "0.1",
@@ -63,9 +63,9 @@ impl BiscuitBearerAuth {
         &self,
         operation: Operation,
         cache_id: &str,
-        auth_key_pair: &KeyPair,
+        private_key: &PrivateKey,
     ) -> Result<(), poem::Error> {
-        let token = Biscuit::from_base64(&self.0.token, auth_key_pair.public()).map_err(|err| {
+        let token = Biscuit::from_base64(&self.0.token, private_key.public()).map_err(|err| {
             poem::Error::from_string(
                 format!("Failed to parse authorization token: {err}"),
                 StatusCode::UNAUTHORIZED,
@@ -148,7 +148,7 @@ impl Api {
         key: Query<Vec<String>>,
         auth: BiscuitBearerAuth,
     ) -> Result<GetFromCacheResponse, poem::Error> {
-        auth.authorize(Operation::GetFromCache, &cache_id.0, &self.auth_key_pair)?;
+        auth.authorize(Operation::GetFromCache, &cache_id.0, &self.private_key)?;
         Ok(match self.caches.get(&cache_id.0) {
             Some(cache) => {
                 match cache
@@ -173,7 +173,7 @@ impl Api {
         auth: BiscuitBearerAuth,
         compression: CompressionHeader,
     ) -> Result<Response<()>, poem::Error> {
-        auth.authorize(Operation::PutIntoCache, &cache_id, &self.auth_key_pair)?;
+        auth.authorize(Operation::PutIntoCache, &cache_id, &self.private_key)?;
         Ok(match self.caches.get(&cache_id.0) {
             Some(cache) => {
                 let mut writer = cache
@@ -226,12 +226,12 @@ mod tests {
                 "test-cache".to_string(),
                 CacheDispatcher::InMemory(LocalCache::new(InMemoryStorage::new())),
             )]);
-            let auth_key_pair = KeyPair::new();
-            let auth_token = biscuit!("").build(&auth_key_pair).unwrap();
+            let private_key = PrivateKey::new();
+            let auth_token = biscuit!("").build(&private_key).unwrap();
             let api_service = OpenApiService::new(
                 Api {
                     caches,
-                    auth_key_pair,
+                    private_key,
                 },
                 "btdt-server",
                 "1.0",
@@ -430,107 +430,107 @@ mod tests {
 
     #[test]
     fn test_bearer_auth_all_operations_allowed_with_unattenuated_token() {
-        let key_pair = KeyPair::new();
-        let token = biscuit!("").build(&key_pair).unwrap();
+        let private_key = PrivateKey::new();
+        let token = biscuit!("").build(&private_key).unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::GetFromCache, "some-cache", &key_pair)
+            auth.authorize(Operation::GetFromCache, "some-cache", &private_key)
                 .is_ok()
         );
         assert!(
-            auth.authorize(Operation::PutIntoCache, "some-cache", &key_pair)
+            auth.authorize(Operation::PutIntoCache, "some-cache", &private_key)
                 .is_ok()
         );
     }
 
     #[test]
     fn test_bearer_auth_allows_attenuating_put_operation() {
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
         let token = biscuit!(
             "check if operation({operation});",
             operation = Operation::GetFromCache.as_str()
         )
-        .build(&key_pair)
+        .build(&private_key)
         .unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::GetFromCache, "some-cache", &key_pair)
+            auth.authorize(Operation::GetFromCache, "some-cache", &private_key)
                 .is_ok()
         );
         assert!(
-            auth.authorize(Operation::PutIntoCache, "some-cache", &key_pair)
+            auth.authorize(Operation::PutIntoCache, "some-cache", &private_key)
                 .is_err()
         );
     }
 
     #[test]
     fn test_bearer_auth_allows_attenuating_get_operation() {
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
         let token = biscuit!(
             "check if operation({operation});",
             operation = Operation::PutIntoCache.as_str()
         )
-        .build(&key_pair)
+        .build(&private_key)
         .unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::PutIntoCache, "some-cache", &key_pair)
+            auth.authorize(Operation::PutIntoCache, "some-cache", &private_key)
                 .is_ok()
         );
         assert!(
-            auth.authorize(Operation::GetFromCache, "some-cache", &key_pair)
+            auth.authorize(Operation::GetFromCache, "some-cache", &private_key)
                 .is_err()
         );
     }
 
     #[test]
     fn test_bearer_auth_allows_attenuating_cache_id() {
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
         let token = biscuit!(r#"check if cache("access-granted");"#)
-            .build(&key_pair)
+            .build(&private_key)
             .unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::GetFromCache, "access-granted", &key_pair)
+            auth.authorize(Operation::GetFromCache, "access-granted", &private_key)
                 .is_ok()
         );
         assert!(
-            auth.authorize(Operation::GetFromCache, "access-denied", &key_pair)
+            auth.authorize(Operation::GetFromCache, "access-denied", &private_key)
                 .is_err()
         );
     }
 
     #[test]
     fn test_bearer_auth_allows_time_limit_on_token() {
-        let key_pair = KeyPair::new();
+        let private_key = PrivateKey::new();
 
         let expired_token = biscuit!(r#"check if time($time), $time <= 1970-01-01T00:00:00Z;"#)
-            .build(&key_pair)
+            .build(&private_key)
             .unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: expired_token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::GetFromCache, "cache-id", &key_pair)
+            auth.authorize(Operation::GetFromCache, "cache-id", &private_key)
                 .is_err()
         );
 
         let fresh_token = biscuit!(r#"check if time($time), $time <= 9999-12-31T23:59:59Z;"#)
-            .build(&key_pair)
+            .build(&private_key)
             .unwrap();
         let auth = BiscuitBearerAuth(auth::Bearer {
             token: fresh_token.to_base64().unwrap(),
         });
         assert!(
-            auth.authorize(Operation::GetFromCache, "cache-id", &key_pair)
+            auth.authorize(Operation::GetFromCache, "cache-id", &private_key)
                 .is_ok()
         );
     }

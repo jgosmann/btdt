@@ -1,4 +1,4 @@
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use btdt::cache::cache_dispatcher::CacheDispatcher;
 use poem::Route;
 use std::collections::HashMap;
@@ -44,10 +44,10 @@ impl OptionsBuilder {
 pub fn create_route(
     options: Options,
     caches: HashMap<String, CacheDispatcher>,
-    auth_key_pair: KeyPair,
+    private_key: PrivateKey,
 ) -> Route {
     const API_PREFIX: &str = "/api";
-    let api_service = api::create_openapi_service(caches, auth_key_pair).url_prefix(API_PREFIX);
+    let api_service = api::create_openapi_service(caches, private_key).url_prefix(API_PREFIX);
     let mut route = Route::new();
     if options.enable_api_docs {
         let docs = api_service.swagger_ui();
