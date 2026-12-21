@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/jgosmann/btdt/compare/btdt-server-v0.4.5...btdt-server-v0.5.0) - 2026-12-21
+
+### Added
+
+- Support to compress cached archives.
+- [**breaking**] Add the modification time of files to `StorageEntry`
+
+### Fixed
+
+- Tolerate files deleted concurrently during cache cleanup
+- Delete unreferenced blobs during cache cleanup
+- Skip files deleted while listing a filesystem storage directory
+
+### Other
+
+- Upgrade dependencies
+
+
 ## [0.4.5](https://github.com/jgosmann/btdt/compare/btdt-cli-v0.4.4...btdt-cli-v0.4.5) - 2026-11-29
 
 ### Fixed
