@@ -1,5 +1,6 @@
 use crate::cache::Compression;
 use brotli::CompressorWriter;
+use flate2::write::GzEncoder;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -10,6 +11,7 @@ use std::str::FromStr;
 pub enum CompressionSettings {
     Uncompressed,
     Brotli { q: u32, lgwin: u32 },
+    Gzip { level: flate2::Compression },
 }
 
 impl From<&CompressionSettings> for Compression {
@@ -17,6 +19,7 @@ impl From<&CompressionSettings> for Compression {
         match value {
             CompressionSettings::Uncompressed => Compression::Uncompressed,
             CompressionSettings::Brotli { .. } => Compression::Brotli,
+            CompressionSettings::Gzip { .. } => Compression::Gzip,
         }
     }
 }
@@ -40,6 +43,11 @@ impl FromStr for CompressionSettings {
                 let q = pop_param(&mut parameters, "q")?.unwrap_or(11);
                 let lgwin = pop_param(&mut parameters, "lgwin")?.unwrap_or(22);
                 Ok(CompressionSettings::Brotli { q, lgwin })
+            }
+            "gzip" => {
+                let level = pop_param::<u32>(&mut parameters, "l")?.unwrap_or(6);
+                let level = flate2::Compression::new(level);
+                Ok(CompressionSettings::Gzip { level })
             }
             value => Err(CompressionSettingsParseError::UnsupportedCompression(
                 value.to_string(),
@@ -110,6 +118,7 @@ impl Error for CompressionSettingsParseError {}
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
     Brotli(Box<CompressorWriter<W>>),
+    Gzip(GzEncoder<W>),
 }
 
 impl<W: Write> CompressingWriter<W> {
@@ -121,6 +130,9 @@ impl<W: Write> CompressingWriter<W> {
             CompressionSettings::Brotli { q, lgwin } => CompressingWriter::Brotli(Box::new(
                 CompressorWriter::new(inner, 256 * 1024, q, lgwin),
             )),
+            CompressionSettings::Gzip { level } => {
+                CompressingWriter::Gzip(GzEncoder::new(inner, level))
+            }
         }
     }
 
@@ -131,6 +143,10 @@ impl<W: Write> CompressingWriter<W> {
                 IntoInnerError::new(CompressingWriter::Uncompressed(writer), err)
             })?,
             CompressingWriter::Brotli(writer) => writer.into_inner(),
+            CompressingWriter::Gzip(mut writer) => match writer.try_finish() {
+                Err(err) => return Err(IntoInnerError::new(CompressingWriter::Gzip(writer), err)),
+                Ok(()) => writer.finish().unwrap(),
+            },
         })
     }
 }
@@ -140,6 +156,7 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.write(buf),
             CompressingWriter::Brotli(writer) => writer.write(buf),
+            CompressingWriter::Gzip(writer) => writer.write(buf),
         }
     }
 
@@ -147,6 +164,7 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.flush(),
             CompressingWriter::Brotli(writer) => writer.flush(),
+            CompressingWriter::Gzip(writer) => writer.flush(),
         }
     }
 }
@@ -154,6 +172,7 @@ impl<W: Write> Write for CompressingWriter<W> {
 pub enum DecompressingReader<R: Read> {
     Uncompressed(R),
     Brotli(Box<brotli::Decompressor<R>>),
+    Gzip(flate2::read::GzDecoder<R>),
 }
 
 impl<R: Read> DecompressingReader<R> {
@@ -163,6 +182,7 @@ impl<R: Read> DecompressingReader<R> {
             Compression::Brotli => {
                 DecompressingReader::Brotli(Box::new(brotli::Decompressor::new(inner, 256 * 1024)))
             }
+            Compression::Gzip => DecompressingReader::Gzip(flate2::read::GzDecoder::new(inner)),
         }
     }
 }
@@ -172,6 +192,7 @@ impl<R: Read> Read for DecompressingReader<R> {
         match self {
             DecompressingReader::Uncompressed(reader) => reader.read(buf),
             DecompressingReader::Brotli(reader) => reader.read(buf),
+            DecompressingReader::Gzip(reader) => reader.read(buf),
         }
     }
 }
@@ -251,6 +272,18 @@ mod tests {
             Ok(CompressionSettings::Brotli { q: 6, lgwin: 10 })
         ));
 
+        assert!(matches!(
+            CompressionSettings::from_str("gzip"),
+            Ok(CompressionSettings::Gzip { .. })
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("gzip,l=6"),
+            Ok(CompressionSettings::Gzip {
+                level,
+                ..
+            }) if level == flate2::Compression::new(6)
+        ));
+
         assert!(
             matches!(CompressionSettings::from_str("unsupported"), Err(UnsupportedCompression(z)) if z == "unsupported")
         );
@@ -299,6 +332,29 @@ mod tests {
         let mut decompressed = Vec::new();
         {
             let mut reader = super::DecompressingReader::new(&compressed[..], Compression::Brotli);
+            reader.read_to_end(&mut decompressed).unwrap();
+        }
+        assert_ne!(data, &compressed[..]); // Ensure that the data was actually compressed
+        assert_eq!(data, &decompressed[..]);
+    }
+
+    #[test]
+    fn test_gzip_roundtrip() {
+        let data = b"Hello, world!";
+        let mut compressed = Vec::new();
+        {
+            let mut writer = CompressingWriter::new(
+                &mut compressed,
+                CompressionSettings::Gzip {
+                    level: flate2::Compression::default(),
+                },
+            );
+            writer.write_all(data).unwrap();
+            writer.flush().unwrap();
+        }
+        let mut decompressed = Vec::new();
+        {
+            let mut reader = super::DecompressingReader::new(&compressed[..], Compression::Gzip);
             reader.read_to_end(&mut decompressed).unwrap();
         }
         assert_ne!(data, &compressed[..]); // Ensure that the data was actually compressed

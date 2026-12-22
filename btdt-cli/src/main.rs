@@ -125,6 +125,7 @@ enum Commands {
         ///
         /// - `none` or `uncompressed`: do not compress,
         /// - `brotli` with parameters `q` and `lgwin`.
+        /// - `gzip` with parameter `l` (level, 0-9).
         #[arg(long, default_value = "none")]
         compression: CompressionSettings,
     },
