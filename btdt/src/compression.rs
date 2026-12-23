@@ -1,5 +1,7 @@
+mod parallel_brotli;
+
 use crate::cache::Compression;
-use brotli::CompressorWriter;
+use parallel_brotli::ParallelBrotliWriter;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -109,7 +111,7 @@ impl Error for CompressionSettingsParseError {}
 
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
-    Brotli(Box<CompressorWriter<W>>),
+    Brotli(Box<ParallelBrotliWriter<W>>),
 }
 
 impl<W: Write> CompressingWriter<W> {
@@ -118,9 +120,9 @@ impl<W: Write> CompressingWriter<W> {
             CompressionSettings::Uncompressed => {
                 CompressingWriter::Uncompressed(BufWriter::new(inner))
             }
-            CompressionSettings::Brotli { q, lgwin } => CompressingWriter::Brotli(Box::new(
-                CompressorWriter::new(inner, 256 * 1024, q, lgwin),
-            )),
+            CompressionSettings::Brotli { q, lgwin } => {
+                CompressingWriter::Brotli(Box::new(ParallelBrotliWriter::new(inner, q, lgwin)))
+            }
         }
     }
 
@@ -130,7 +132,10 @@ impl<W: Write> CompressingWriter<W> {
                 let (err, writer) = err.into_parts();
                 IntoInnerError::new(CompressingWriter::Uncompressed(writer), err)
             })?,
-            CompressingWriter::Brotli(writer) => writer.into_inner(),
+            CompressingWriter::Brotli(writer) => writer.into_inner().map_err(|err| {
+                let (err, writer) = err.into_parts();
+                IntoInnerError::new(CompressingWriter::Brotli(Box::new(writer)), err)
+            })?,
         })
     }
 }
