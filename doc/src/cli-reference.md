@@ -119,15 +119,15 @@ Compression algorithm to use. A comma-separated list of parameter assignments ca
 Supported algorithms:
 
 - `none`, `uncompressed`: do not use compression,
-- `brotli` with parameters `q` and `lgwin`.
+- `brotli` with parameters `q` (quality from 0 to 5, default 5) and `lgwin` (base-2 logarithm of the window size from 10 to 24, default 22).
 
 Examples:
 
 ```
 --compression none
 --compression brotli
---compression brotli,q=11
---compression brotli,q=11,lgwin=22
+--compression brotli,q=3
+--compression brotli,q=3,lgwin=24
 ```
 
 ### `-k <KEYS>`, `--keys <KEYS>`

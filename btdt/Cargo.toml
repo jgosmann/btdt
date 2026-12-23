@@ -11,11 +11,13 @@ categories = ["caching"]
 readme = "../README.md"
 
 [dependencies]
-brotli = "9.1.5"
 blake3 = "1.5.5"
+burli = "0.3.11"
+burli-cat = "0.2.11"
 chrono = "0.4.39"
 data-encoding = "2.7.0"
 data-encoding-macro = "0.1.16"
+rayon = "1.9.3"
 rand = { version = "0.10.4", features = ["std_rng"] }
 rkyv = "0.8.10"
 rustls = "0.23.34"

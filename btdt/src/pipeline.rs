@@ -110,7 +110,9 @@ impl<C: Cache> Pipeline<C> {
         }: StoreOptions,
     ) -> IoPathResult<()> {
         let mut writer =
-            CompressingWriter::new(self.cache.set(keys, (&compression).into())?, compression);
+            CompressingWriter::new(self.cache.set(keys, (&compression).into())?, compression)
+                .map_err(io::Error::other)
+                .no_path()?;
         {
             let mut archive = tar::Builder::new(&mut writer);
             archive.follow_symlinks(false);
@@ -220,6 +222,7 @@ mod tests {
     use crate::cache::local::LocalCache;
     use crate::storage::in_memory::InMemoryStorage;
     use crate::test_util::fs_spec::{DirSpec, FileSpec, Node};
+    use burli::Options;
     use ignore::overrides::OverrideBuilder;
     use std::fs;
     use std::fs::Permissions;
@@ -484,8 +487,9 @@ subpath/**/ignore
             .store_with_options(
                 &["cache-key"],
                 &source_path,
-                StoreOptions::new()
-                    .with_compression(CompressionSettings::Brotli { q: 11, lgwin: 22 }),
+                StoreOptions::new().with_compression(CompressionSettings::Brotli {
+                    options: Options::default(),
+                }),
             )
             .unwrap();
 
