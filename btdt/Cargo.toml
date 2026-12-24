@@ -41,3 +41,7 @@ undocumented_unsafe_blocks = "deny"
 [[bench]]
 name = "io"
 harness = false
+
+[[bench]]
+name = "compression"
+harness = false
