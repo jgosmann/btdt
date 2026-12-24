@@ -29,6 +29,14 @@ pub struct ParallelBrotliWriter<W: Write> {
 
 impl<W: Write> ParallelBrotliWriter<W> {
     pub fn new(inner: W, options: Options) -> io::Result<Self> {
+        Self::new_with_max_pending(inner, options, rayon::current_num_threads())
+    }
+
+    pub fn new_with_max_pending(
+        inner: W,
+        options: Options,
+        max_pending: usize,
+    ) -> io::Result<Self> {
         let spec = ConcatSpec::new(
             Quality::new(options.quality()).map_err(io::Error::other)?,
             options.window_bits(),
@@ -56,7 +64,7 @@ impl<W: Write> ParallelBrotliWriter<W> {
             bits,
             chunk: Vec::with_capacity(CHUNK_SIZE),
             pending: VecDeque::new(),
-            max_pending: rayon::current_num_threads(),
+            max_pending,
         })
     }
 

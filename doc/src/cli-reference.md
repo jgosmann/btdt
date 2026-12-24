@@ -119,7 +119,8 @@ Compression algorithm to use. A comma-separated list of parameter assignments ca
 Supported algorithms:
 
 - `none`, `uncompressed`: do not use compression,
-- `brotli` with parameters `q` (quality from 0 to 5, default 5) and `lgwin` (base-2 logarithm of the window size from 10 to 24, default 22).
+- `brotli` with parameters `q` (quality from 0 to 5, default 5), `lgwin` (base-2 logarithm of the window size from 10 to 24, default 22), and `t` (maximum number of 4 MiB input chunks compressed in parallel, default the number of CPUs).
+  Values of `t` above the number of CPUs use more memory, but do not add threads.
 
 Examples:
 
@@ -128,6 +129,7 @@ Examples:
 --compression brotli
 --compression brotli,q=3
 --compression brotli,q=3,lgwin=24
+--compression brotli,q=3,lgwin=24,t=4
 ```
 
 ### `-k <KEYS>`, `--keys <KEYS>`

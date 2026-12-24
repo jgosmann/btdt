@@ -489,6 +489,7 @@ subpath/**/ignore
                 &source_path,
                 StoreOptions::new().with_compression(CompressionSettings::Brotli {
                     options: Options::default(),
+                    max_pending: None,
                 }),
             )
             .unwrap();

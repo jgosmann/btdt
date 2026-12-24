@@ -12,7 +12,10 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum CompressionSettings {
     Uncompressed,
-    Brotli { options: Options },
+    Brotli {
+        options: Options,
+        max_pending: Option<usize>,
+    },
 }
 
 impl From<&CompressionSettings> for Compression {
@@ -53,7 +56,11 @@ impl FromStr for CompressionSettings {
                         key: "lgwin".to_string(),
                         err: Box::new(err),
                     })?;
-                Ok(CompressionSettings::Brotli { options })
+                let max_pending = pop_param(&mut parameters, "t")?;
+                Ok(CompressionSettings::Brotli {
+                    options,
+                    max_pending,
+                })
             }
             value => Err(CompressionSettingsParseError::UnsupportedCompression(
                 value.to_string(),
@@ -135,8 +142,17 @@ impl<W: Write> CompressingWriter<W> {
             CompressionSettings::Uncompressed => {
                 Ok(CompressingWriter::Uncompressed(BufWriter::new(inner)))
             }
-            CompressionSettings::Brotli { options } => Ok(CompressingWriter::Brotli(Box::new(
+            CompressionSettings::Brotli {
+                options,
+                max_pending: None,
+            } => Ok(CompressingWriter::Brotli(Box::new(
                 ParallelBrotliWriter::new(inner, options)?,
+            ))),
+            CompressionSettings::Brotli {
+                options,
+                max_pending: Some(max_pending),
+            } => Ok(CompressingWriter::Brotli(Box::new(
+                ParallelBrotliWriter::new_with_max_pending(inner, options, max_pending)?,
             ))),
         }
     }
@@ -258,18 +274,25 @@ mod tests {
         ));
         assert!(matches!(
             CompressionSettings::from_str("brotli,q=6"),
-            Ok(CompressionSettings::Brotli { options })
+            Ok(CompressionSettings::Brotli { options, max_pending: None })
             if options == Options::default().with_quality(6).unwrap()
         ));
         assert!(matches!(
             CompressionSettings::from_str("brotli,lgwin=10"),
             Ok(CompressionSettings::Brotli {
-                options
+                options, max_pending:None
             }) if options == Options::default().with_window_bits(10).unwrap()
         ));
         assert!(matches!(
+            CompressionSettings::from_str("brotli,t=4"),
+            Ok(CompressionSettings::Brotli {
+                max_pending: Some(4),
+                ..
+            })
+        ));
+        assert!(matches!(
             CompressionSettings::from_str("brotli,q=6,lgwin=10"),
-            Ok(CompressionSettings::Brotli { options })
+            Ok(CompressionSettings::Brotli { options, max_pending: None })
             if options == Options::default().with_quality(6).unwrap().with_window_bits(10).unwrap()
         ));
 
@@ -315,6 +338,7 @@ mod tests {
                 &mut compressed,
                 CompressionSettings::Brotli {
                     options: Options::default(),
+                    max_pending: None,
                 },
             )
             .unwrap();
