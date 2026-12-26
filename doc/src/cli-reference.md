@@ -121,6 +121,7 @@ Supported algorithms:
 - `none`, `uncompressed`: do not use compression,
 - `brotli` with parameters `q` (quality from 0 to 5, default 5), `lgwin` (base-2 logarithm of the window size from 10 to 24, default 22), and `t` (maximum number of 4 MiB input chunks compressed in parallel, default the number of CPUs).
   Values of `t` above the number of CPUs use more memory, but do not add threads.
+  With `t=1`, the input is compressed as a whole by a single thread, which compresses better.
 
 Examples:
 

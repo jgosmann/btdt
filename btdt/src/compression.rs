@@ -1,8 +1,10 @@
 mod parallel_encoder;
+mod sequential_encoder;
 
 use crate::cache::Compression;
 use burli::{Options, StreamDecoder};
 use parallel_encoder::ParallelBrotliWriter;
+use sequential_encoder::SequentialBrotliWriter;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -130,7 +132,8 @@ impl Error for CompressionSettingsParseError {}
 
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
-    Brotli(Box<ParallelBrotliWriter<W>>),
+    Brotli(Box<SequentialBrotliWriter<W>>),
+    ParallelBrotli(Box<ParallelBrotliWriter<W>>),
 }
 
 impl<W: Write> CompressingWriter<W> {
@@ -144,16 +147,15 @@ impl<W: Write> CompressingWriter<W> {
             }
             CompressionSettings::Brotli {
                 options,
-                max_pending: None,
-            } => Ok(CompressingWriter::Brotli(Box::new(
-                ParallelBrotliWriter::new(inner, options)?,
-            ))),
-            CompressionSettings::Brotli {
-                options,
-                max_pending: Some(max_pending),
-            } => Ok(CompressingWriter::Brotli(Box::new(
-                ParallelBrotliWriter::new_with_max_pending(inner, options, max_pending)?,
-            ))),
+                max_pending,
+            } => match max_pending.unwrap_or_else(rayon::current_num_threads) {
+                1 => Ok(CompressingWriter::Brotli(Box::new(
+                    SequentialBrotliWriter::new(inner, options)?,
+                ))),
+                max_pending => Ok(CompressingWriter::ParallelBrotli(Box::new(
+                    ParallelBrotliWriter::new_with_max_pending(inner, options, max_pending)?,
+                ))),
+            },
         }
     }
 
@@ -167,6 +169,10 @@ impl<W: Write> CompressingWriter<W> {
                 let (err, writer) = err.into_parts();
                 IntoInnerError::new(CompressingWriter::Brotli(writer), err)
             })?,
+            CompressingWriter::ParallelBrotli(writer) => writer.into_inner().map_err(|err| {
+                let (err, writer) = err.into_parts();
+                IntoInnerError::new(CompressingWriter::ParallelBrotli(writer), err)
+            })?,
         })
     }
 }
@@ -176,6 +182,7 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.write(buf),
             CompressingWriter::Brotli(writer) => writer.write(buf),
+            CompressingWriter::ParallelBrotli(writer) => writer.write(buf),
         }
     }
 
@@ -183,6 +190,7 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.flush(),
             CompressingWriter::Brotli(writer) => writer.flush(),
+            CompressingWriter::ParallelBrotli(writer) => writer.flush(),
         }
     }
 }
@@ -327,6 +335,21 @@ mod tests {
             reader.read_to_end(&mut decompressed).unwrap();
         }
         assert_eq!(data, &decompressed[..]);
+    }
+
+    #[test]
+    fn test_brotli_uses_sequential_encoder_for_one_thread() {
+        let writer = |settings| {
+            CompressingWriter::new(Vec::new(), CompressionSettings::from_str(settings).unwrap())
+        };
+        assert!(matches!(
+            writer("brotli,t=1"),
+            Ok(CompressingWriter::Brotli(_))
+        ));
+        assert!(matches!(
+            writer("brotli,t=2"),
+            Ok(CompressingWriter::ParallelBrotli(_))
+        ));
     }
 
     #[test]
