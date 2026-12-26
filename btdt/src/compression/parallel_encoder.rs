@@ -8,12 +8,22 @@ use std::mem;
 use std::sync::mpsc::{self, Receiver};
 
 const CHUNK_SIZE: usize = 4 * 1024 * 1024;
+// A chunk must fit into a single uncompressed meta-block.
+const _: () = assert!(CHUNK_SIZE <= 1 << 24);
+
+/// Number and size of the samples that decide whether a chunk is stored uncompressed. At quality 1,
+/// burli compresses samples of 32 KiB and more instead of judging them by a heuristic.
+const SAMPLE_COUNT: usize = 4;
+const SAMPLE_SIZE: usize = 64 * 1024;
+/// A chunk is stored uncompressed if its samples compress to more than this fraction.
+const MAX_STORED_SAMPLE_RATIO: f64 = 0.97;
 
 /// A Brotli compressor that compresses chunks of the input in parallel on the rayon thread pool.
 ///
 /// Each chunk is encoded independently as a [`ConcatFragment`] that only refers to data within the
 /// chunk. The fragments are assembled in order into a single standard Brotli stream, as
-/// [`burli_cat::assemble_fragments`] does, but written out incrementally.
+/// [`burli_cat::assemble_fragments`] does, but written out incrementally. Chunks that appear
+/// incompressible are stored as uncompressed meta-blocks instead, which is much faster.
 ///
 /// Call [`into_inner`](Self::into_inner) to end the stream. Dropping the writer without it leaves
 /// the stream incomplete.
@@ -23,7 +33,7 @@ pub struct ParallelBrotliWriter<W: Write> {
     concat_options: burli_cat::Options,
     bits: BitSink,
     chunk: Vec<u8>,
-    pending: VecDeque<Receiver<burli::Result<ConcatFragment>>>,
+    pending: VecDeque<Receiver<burli::Result<EncodedChunk>>>,
     max_pending: usize,
 }
 
@@ -94,7 +104,7 @@ impl<W: Write> ParallelBrotliWriter<W> {
         let (sender, receiver) = mpsc::sync_channel(1);
         rayon::spawn(move || {
             // Sending fails if the writer was dropped. The result is not needed then.
-            let _ = sender.send(burli_cat::encode_fragment(&chunk, &spec, &concat_options));
+            let _ = sender.send(encode_chunk(chunk, &spec, &concat_options));
         });
         self.pending.push_back(receiver);
         Ok(())
@@ -114,12 +124,16 @@ impl<W: Write> ParallelBrotliWriter<W> {
         let Some(receiver) = self.pending.pop_front() else {
             return Ok(());
         };
-        let fragment = receiver
+        let encoded = receiver
             .recv()
             .map_err(|_| io::Error::other("Brotli compression worker terminated unexpectedly"))?
             .map_err(io::Error::other)?;
-        self.bits
-            .append(fragment.payload(), fragment.metadata().payload_bit_len());
+        match encoded {
+            EncodedChunk::Fragment(fragment) => self
+                .bits
+                .append(fragment.payload(), fragment.metadata().payload_bit_len()),
+            EncodedChunk::Stored(chunk) => self.bits.append_uncompressed_meta_block(&chunk),
+        }
         self.bits.write_bytes_to(&mut self.inner)
     }
 }
@@ -152,6 +166,37 @@ impl<W: Write + Debug> Debug for ParallelBrotliWriter<W> {
             .field("pending_chunks", &self.pending.len())
             .finish_non_exhaustive()
     }
+}
+
+enum EncodedChunk {
+    Fragment(ConcatFragment),
+    Stored(Vec<u8>),
+}
+
+fn encode_chunk(
+    chunk: Vec<u8>,
+    spec: &ConcatSpec,
+    concat_options: &burli_cat::Options,
+) -> burli::Result<EncodedChunk> {
+    if is_incompressible(&chunk)? {
+        return Ok(EncodedChunk::Stored(chunk));
+    }
+    burli_cat::encode_fragment(&chunk, spec, concat_options).map(EncodedChunk::Fragment)
+}
+
+/// Compresses evenly spaced samples of `chunk` at quality 1 to check whether compression is worth
+/// it. Quality 0 is faster, but stores some compressible data based on a heuristic.
+fn is_incompressible(chunk: &[u8]) -> burli::Result<bool> {
+    if chunk.len() < SAMPLE_COUNT * SAMPLE_SIZE {
+        return Ok(false);
+    }
+    let stride = (chunk.len() - SAMPLE_SIZE) / (SAMPLE_COUNT - 1);
+    let mut compressed_len = 0;
+    for i in 0..SAMPLE_COUNT {
+        let sample = &chunk[i * stride..i * stride + SAMPLE_SIZE];
+        compressed_len += burli::compress(sample, 1)?.len();
+    }
+    Ok(compressed_len as f64 > MAX_STORED_SAMPLE_RATIO * (SAMPLE_COUNT * SAMPLE_SIZE) as f64)
 }
 
 /// Index of the highest set bit, counting from the least significant bit of the first byte.
@@ -198,6 +243,27 @@ impl BitSink {
                 self.partial_len = combined_len;
             }
         }
+    }
+
+    /// Appends the `bit_len` lowest bits of `value`.
+    fn append_value(&mut self, value: usize, bit_len: usize) {
+        self.append(&value.to_le_bytes(), bit_len);
+    }
+
+    /// Appends `data` as a meta-block that stores it without compression, as specified in RFC 7932,
+    /// section 9.2.
+    fn append_uncompressed_meta_block(&mut self, data: &[u8]) {
+        assert!(!data.is_empty() && data.len() <= 1 << 24);
+        let len_minus_one = data.len() - 1;
+        let nibbles = (usize::BITS - len_minus_one.leading_zeros())
+            .div_ceil(4)
+            .max(4) as usize;
+        self.append_value(0, 1); // ISLAST
+        self.append_value(nibbles - 4, 2); // MNIBBLES
+        self.append_value(len_minus_one, nibbles * 4); // MLEN - 1
+        self.append_value(1, 1); // ISUNCOMPRESSED
+        self.pad_to_byte();
+        self.append(data, data.len() * 8);
     }
 
     fn pad_to_byte(&mut self) {
@@ -275,6 +341,41 @@ mod tests {
             burli::decompress(&writer.into_inner().unwrap()).unwrap(),
             data
         );
+    }
+
+    #[test]
+    fn test_roundtrip_mixed_compressibility() {
+        let random = random_bytes(CHUNK_SIZE);
+        let compressible: Vec<u8> = (0..CHUNK_SIZE).map(|i| (i % 251) as u8).collect();
+        let data = [
+            &random[..],
+            &compressible,
+            &random[..SAMPLE_COUNT * SAMPLE_SIZE],
+        ]
+        .concat();
+        for lgwin in [16, 17, 22] {
+            let compressed = compress(&data, 5, lgwin);
+            assert_eq!(
+                burli::decompress(&compressed).unwrap(),
+                data,
+                "lgwin={lgwin}"
+            );
+            assert!(compressed.len() > CHUNK_SIZE + SAMPLE_COUNT * SAMPLE_SIZE);
+            assert!(compressed.len() < CHUNK_SIZE + SAMPLE_COUNT * SAMPLE_SIZE + 64 * 1024);
+        }
+    }
+
+    #[test]
+    fn test_uncompressed_meta_block() {
+        for len in [1, 1 << 16, (1 << 16) + 1, 1 << 20, (1 << 20) + 1, 1 << 24] {
+            let data = random_bytes(len);
+            let mut bits = BitSink::default();
+            bits.append_value(0, 1); // Window size of 2^16
+            bits.append_uncompressed_meta_block(&data);
+            bits.append_value(0b11, 2); // ISLAST, ISLASTEMPTY
+            bits.pad_to_byte();
+            assert_eq!(burli::decompress(&bits.bytes).unwrap(), data, "len={len}");
+        }
     }
 
     #[test]
