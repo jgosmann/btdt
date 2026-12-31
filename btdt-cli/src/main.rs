@@ -119,12 +119,15 @@ enum Commands {
         ///
         /// The format is the name of the compression algorithm, optionally followed by a
         /// comma-separated list of parameter assignments. Each parameter assignment is of the form
-        /// `key=value`. Examples: `uncompressed`, `brotli`, `brotli,q=11,lgwin=22`.
+        /// `key=value`. Examples: `uncompressed`, `brotli`, `brotli,q=5,lgwin=22`.
         ///
         /// Supported compression algorithms:
         ///
         /// - `none` or `uncompressed`: do not compress,
-        /// - `brotli` with parameters `q` and `lgwin`.
+        /// - `brotli` with parameters `q` (quality from 0 to 5, default 5), `lgwin` (base-2
+        ///   logarithm of the window size from 10 to 24, default 22), and `t` (maximum number of
+        ///   4 MiB input chunks compressed in parallel, default the number of CPUs). With `t=1`,
+        ///   the input is compressed as a whole by a single thread, which compresses better.
         #[arg(long, default_value = "none")]
         compression: CompressionSettings,
     },

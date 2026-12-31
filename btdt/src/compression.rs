@@ -1,5 +1,10 @@
+mod parallel_encoder;
+mod sequential_encoder;
+
 use crate::cache::Compression;
-use brotli::CompressorWriter;
+use burli::{Options, StreamDecoder};
+use parallel_encoder::ParallelBrotliWriter;
+use sequential_encoder::SequentialBrotliWriter;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -9,7 +14,10 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum CompressionSettings {
     Uncompressed,
-    Brotli { q: u32, lgwin: u32 },
+    Brotli {
+        options: Options,
+        max_pending: Option<usize>,
+    },
 }
 
 impl From<&CompressionSettings> for Compression {
@@ -37,9 +45,24 @@ impl FromStr for CompressionSettings {
         let result = match compression {
             "none" | "uncompressed" => Ok(CompressionSettings::Uncompressed),
             "brotli" => {
-                let q = pop_param(&mut parameters, "q")?.unwrap_or(11);
+                let q = pop_param(&mut parameters, "q")?.unwrap_or(5);
                 let lgwin = pop_param(&mut parameters, "lgwin")?.unwrap_or(22);
-                Ok(CompressionSettings::Brotli { q, lgwin })
+                let options = Options::default()
+                    .with_quality(q)
+                    .map_err(|err| CompressionSettingsParseError::InvalidParameterValue {
+                        key: "q".to_string(),
+                        err: Box::new(err),
+                    })?
+                    .with_window_bits(lgwin)
+                    .map_err(|err| CompressionSettingsParseError::InvalidParameterValue {
+                        key: "lgwin".to_string(),
+                        err: Box::new(err),
+                    })?;
+                let max_pending = pop_param(&mut parameters, "t")?;
+                Ok(CompressionSettings::Brotli {
+                    options,
+                    max_pending,
+                })
             }
             value => Err(CompressionSettingsParseError::UnsupportedCompression(
                 value.to_string(),
@@ -109,18 +132,30 @@ impl Error for CompressionSettingsParseError {}
 
 pub enum CompressingWriter<W: Write> {
     Uncompressed(BufWriter<W>),
-    Brotli(Box<CompressorWriter<W>>),
+    Brotli(Box<SequentialBrotliWriter<W>>),
+    ParallelBrotli(Box<ParallelBrotliWriter<W>>),
 }
 
 impl<W: Write> CompressingWriter<W> {
-    pub fn new(inner: W, settings: CompressionSettings) -> Self {
+    pub fn new(
+        inner: W,
+        settings: CompressionSettings,
+    ) -> Result<Self, Box<dyn Error + Send + Sync + 'static>> {
         match settings {
             CompressionSettings::Uncompressed => {
-                CompressingWriter::Uncompressed(BufWriter::new(inner))
+                Ok(CompressingWriter::Uncompressed(BufWriter::new(inner)))
             }
-            CompressionSettings::Brotli { q, lgwin } => CompressingWriter::Brotli(Box::new(
-                CompressorWriter::new(inner, 256 * 1024, q, lgwin),
-            )),
+            CompressionSettings::Brotli {
+                options,
+                max_pending,
+            } => match max_pending.unwrap_or_else(rayon::current_num_threads) {
+                1 => Ok(CompressingWriter::Brotli(Box::new(
+                    SequentialBrotliWriter::new(inner, options)?,
+                ))),
+                max_pending => Ok(CompressingWriter::ParallelBrotli(Box::new(
+                    ParallelBrotliWriter::new_with_max_pending(inner, options, max_pending)?,
+                ))),
+            },
         }
     }
 
@@ -130,7 +165,14 @@ impl<W: Write> CompressingWriter<W> {
                 let (err, writer) = err.into_parts();
                 IntoInnerError::new(CompressingWriter::Uncompressed(writer), err)
             })?,
-            CompressingWriter::Brotli(writer) => writer.into_inner(),
+            CompressingWriter::Brotli(writer) => writer.into_inner().map_err(|err| {
+                let (err, writer) = err.into_parts();
+                IntoInnerError::new(CompressingWriter::Brotli(writer), err)
+            })?,
+            CompressingWriter::ParallelBrotli(writer) => writer.into_inner().map_err(|err| {
+                let (err, writer) = err.into_parts();
+                IntoInnerError::new(CompressingWriter::ParallelBrotli(writer), err)
+            })?,
         })
     }
 }
@@ -140,6 +182,7 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.write(buf),
             CompressingWriter::Brotli(writer) => writer.write(buf),
+            CompressingWriter::ParallelBrotli(writer) => writer.write(buf),
         }
     }
 
@@ -147,22 +190,21 @@ impl<W: Write> Write for CompressingWriter<W> {
         match self {
             CompressingWriter::Uncompressed(writer) => writer.flush(),
             CompressingWriter::Brotli(writer) => writer.flush(),
+            CompressingWriter::ParallelBrotli(writer) => writer.flush(),
         }
     }
 }
 
 pub enum DecompressingReader<R: Read> {
     Uncompressed(R),
-    Brotli(Box<brotli::Decompressor<R>>),
+    Brotli(Box<StreamDecoder<R>>),
 }
 
 impl<R: Read> DecompressingReader<R> {
     pub fn new(inner: R, compression: Compression) -> Self {
         match compression {
             Compression::Uncompressed => DecompressingReader::Uncompressed(inner),
-            Compression::Brotli => {
-                DecompressingReader::Brotli(Box::new(brotli::Decompressor::new(inner, 256 * 1024)))
-            }
+            Compression::Brotli => DecompressingReader::Brotli(Box::new(StreamDecoder::new(inner))),
         }
     }
 }
@@ -240,15 +282,26 @@ mod tests {
         ));
         assert!(matches!(
             CompressionSettings::from_str("brotli,q=6"),
-            Ok(CompressionSettings::Brotli { q: 6, .. })
+            Ok(CompressionSettings::Brotli { options, max_pending: None })
+            if options == Options::default().with_quality(6).unwrap()
         ));
         assert!(matches!(
             CompressionSettings::from_str("brotli,lgwin=10"),
-            Ok(CompressionSettings::Brotli { lgwin: 10, .. })
+            Ok(CompressionSettings::Brotli {
+                options, max_pending:None
+            }) if options == Options::default().with_window_bits(10).unwrap()
+        ));
+        assert!(matches!(
+            CompressionSettings::from_str("brotli,t=4"),
+            Ok(CompressionSettings::Brotli {
+                max_pending: Some(4),
+                ..
+            })
         ));
         assert!(matches!(
             CompressionSettings::from_str("brotli,q=6,lgwin=10"),
-            Ok(CompressionSettings::Brotli { q: 6, lgwin: 10 })
+            Ok(CompressionSettings::Brotli { options, max_pending: None })
+            if options == Options::default().with_quality(6).unwrap().with_window_bits(10).unwrap()
         ));
 
         assert!(
@@ -271,7 +324,7 @@ mod tests {
         let mut compressed = Vec::new();
         {
             let mut writer =
-                CompressingWriter::new(&mut compressed, CompressionSettings::Uncompressed);
+                CompressingWriter::new(&mut compressed, CompressionSettings::Uncompressed).unwrap();
             writer.write_all(data).unwrap();
             writer.flush().unwrap();
         }
@@ -285,16 +338,35 @@ mod tests {
     }
 
     #[test]
+    fn test_brotli_uses_sequential_encoder_for_one_thread() {
+        let writer = |settings| {
+            CompressingWriter::new(Vec::new(), CompressionSettings::from_str(settings).unwrap())
+        };
+        assert!(matches!(
+            writer("brotli,t=1"),
+            Ok(CompressingWriter::Brotli(_))
+        ));
+        assert!(matches!(
+            writer("brotli,t=2"),
+            Ok(CompressingWriter::ParallelBrotli(_))
+        ));
+    }
+
+    #[test]
     fn test_brotli_roundtrip() {
         let data = b"Hello, world!";
         let mut compressed = Vec::new();
         {
             let mut writer = CompressingWriter::new(
                 &mut compressed,
-                CompressionSettings::Brotli { q: 11, lgwin: 24 },
-            );
+                CompressionSettings::Brotli {
+                    options: Options::default(),
+                    max_pending: None,
+                },
+            )
+            .unwrap();
             writer.write_all(data).unwrap();
-            writer.flush().unwrap();
+            let _ = writer.into_inner();
         }
         let mut decompressed = Vec::new();
         {

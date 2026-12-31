@@ -12,21 +12,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alloc-no-stdlib"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
-
-[[package]]
-name = "alloc-stdlib"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
-dependencies = [
- "alloc-no-stdlib",
-]
-
-[[package]]
 name = "alloca"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -279,27 +264,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brotli"
-version = "9.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
-]
-
-[[package]]
-name = "brotli-decompressor"
-version = "6.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -315,7 +279,8 @@ version = "0.5.0"
 dependencies = [
  "biscuit-auth",
  "blake3",
- "brotli",
+ "burli",
+ "burli-cat",
  "chrono",
  "criterion",
  "data-encoding",
@@ -324,6 +289,7 @@ dependencies = [
  "ignore",
  "rand",
  "rand_xoshiro",
+ "rayon",
  "rkyv",
  "rustls",
  "rustls-pki-types",
@@ -388,6 +354,52 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "burli"
+version = "0.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d081eda488c65506a4c0190507aba221c14e5d4ce4081f46e006ecc9accf6ea5"
+dependencies = [
+ "burli-core",
+ "burli-decode",
+ "burli-encode",
+]
+
+[[package]]
+name = "burli-cat"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "189231fd53b0e5ea0ac407bea626963315acc40b72dbdd58b73ace70d47030ca"
+dependencies = [
+ "burli-core",
+ "burli-decode",
+ "burli-encode",
+]
+
+[[package]]
+name = "burli-core"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf82700cf06e5f1d4dcd941211d80aded069395b43c1650354dd4c5297fde8b5"
+
+[[package]]
+name = "burli-decode"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08e436675ae59b87d893a7a7136ab179b100379b642f293d77c786b9db47a7cd"
+dependencies = [
+ "burli-core",
+]
+
+[[package]]
+name = "burli-encode"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6032efdbbe089ffc4fe80f5c22985cea27985011e42ca40df964adf041ee864"
+dependencies = [
+ "burli-core",
+]
 
 [[package]]
 name = "bytecheck"
